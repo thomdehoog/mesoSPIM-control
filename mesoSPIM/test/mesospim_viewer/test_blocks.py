@@ -422,11 +422,63 @@ def test_an_acquisition_taken_off_the_view_gives_its_blocks_back(pages, viewers,
     _in_3d(page)
     both = _settled(page)
     # The sheet has one channel and the other tile two: three small copies.
-    assert both["small"] == 3 and both["drawn"] == {"blocks": 3, "waiting": 0, "engine": 0}, both
+    assert both["small"] == 3 and both["drawn"] == {"blocks": 3, "waiting": 0, "engine": 0, "away": 0}, both
     view.remove("sheet")
     left = until(lambda: page.evaluate(STATUS), lambda seen: seen["small"] == 2 and seen["missing"] == 0, timeout_s=20)
-    assert left["drawn"] == {"blocks": 2, "waiting": 0, "engine": 0}, left
+    assert left["drawn"] == {"blocks": 2, "waiting": 0, "engine": 0, "away": 0}, left
     assert left["refused"] == {}
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
+def test_more_tiles_than_the_store_has_room_for(pages, viewers, tmp_path):
+    """Sixteen tiles in two channels, and a store with room for eight blocks.
+
+    With every tile in view there is no room even for all the small copies. The
+    tiles that get none are drawn the standard way, so the picture is complete all
+    the same. Zoomed in on one tile, the small copies of the tiles that left the
+    view make room, and what is in view is drawn from blocks."""
+    from .test_many_tiles import _grid
+
+    grid = _grid(tmp_path, 4, 4)
+    seen = {}
+    for drawing in ("engine", "blocks"):
+        view = viewers(ui="simple", block_drawing=drawing == "blocks", block_memory_mb=4)
+        for tile in grid:
+            view.add(tile, layer="run")
+        page, errors = _open(pages, view)
+        _in_3d(page)
+        if drawing == "engine":
+            pages.drawn(page, layers=2, sources=16, timeout_s=90)
+        else:
+            def nobody_waits(status):
+                return status["slots"] == 8 and status["drawn"]["waiting"] == 0 and status["missing"] == 0
+            crowded = until(lambda: page.evaluate(STATUS), nobody_waits, timeout_s=90)
+            assert crowded["drawn"]["blocks"] == 8 and crowded["drawn"]["engine"] == 24, crowded
+            assert list(crowded["refused"].values()) == [24], crowded["refused"]
+            assert crowded["coarser"] <= 12, "the count of coarser notches ran away"
+        seen[drawing] = _picture_at_rest(page)
+        assert not errors, errors
+    blocks, engine = seen["blocks"], seen["engine"]
+    apart = np.abs(blocks - engine).mean() / engine.mean()
+    assert apart < 0.2, f"with the store full the picture is {apart:.0%} from the engine's"
+
+    # Zoom in until one tile fills the view (the page still shows the block drawing).
+    page.evaluate(
+        """() => { const v = window.viewer, n = v.navigationState, space = n.position.coordinateSpace.value;
+          const at = Float32Array.from(n.position.value);
+          for (const name of ['x', 'y']) at[space.names.indexOf(name)] = 80e-6 / space.scales[space.names.indexOf(name)];
+          n.position.value = at;
+          const z = v.perspectiveNavigationState.zoomFactor; z.value = z.value / 5; }"""
+    )
+
+    def in_view_from_blocks(status):
+        drawn = status["drawn"]
+        return drawn["blocks"] >= 2 and drawn["waiting"] == 0 and drawn["engine"] == 0 and status["missing"] == 0
+    near = until(lambda: page.evaluate(STATUS), in_view_from_blocks, timeout_s=90)
+    assert near["drawn"]["away"] >= 20, near
+    assert near["coarser"] <= 12
+    assert page.evaluate(LIT)["lit"] > 1000
     assert not errors, errors
 
 

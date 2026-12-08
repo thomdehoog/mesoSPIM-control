@@ -78,6 +78,7 @@ const MOST_STEPS = 16384;
 const BLEND_REFERENCE_PIXELS = 2;
 // Sixteen bits of block position per axis fit a number key; no tile has more blocks.
 const KEY = 4096;
+const NO_ROOM = "the store has no room left, not even for its small copy";
 // The histogram of a tile is made from this many voxels, picked here and there in
 // the blocks the tile is drawn from: 64 rounds of 256, as many as the engine takes.
 const HISTOGRAM_PER_ROUND = 256;
@@ -137,7 +138,10 @@ class BlockStore {
     for (let slot = this.slots - 1; slot >= 0; --slot) this.free.push(slot);
     // The blocks that may make room, the one unused for the longest time first.
     this.idle = new Map();
+    // How many tiles' small copies the store holds, and how many of those belong
+    // to tiles that are not in the picture now and may make room.
     this.small = 0;
+    this.smallIdle = 0;
     this.uploads = 0;
     this.evictions = 0;
   }
@@ -146,9 +150,9 @@ class BlockStore {
     return (this.slots * BLOCK_BYTES) / (1024 * 1024);
   }
 
-  /** How many blocks other than the tiles' small copies fit. */
+  /** How many blocks fit beside the small copies of the tiles in the picture. */
   get room() {
-    return this.slots - this.small;
+    return this.slots - (this.small - this.smallIdle);
   }
 
   /** Put a block's voxels on the graphics card. Returns false when no slot can be had. */
@@ -160,6 +164,9 @@ class BlockStore {
       slot = oldest.slot;
       this.drop(oldest, false);
       this.evictions += 1;
+      // A tile whose small copy has made room has nothing left to be drawn from,
+      // and is told so. It asks for the copy again when it comes back into view.
+      if (oldest.small) oldest.lost?.();
     }
     const { gl } = this;
     const [across, down] = this.grid;
@@ -174,30 +181,38 @@ class BlockStore {
     gl.bindTexture(gl.TEXTURE_3D, null);
     block.slot = slot;
     this.uploads += 1;
-    if (block.small) this.small += 1;
-    else if (!block.held) this.idle.set(slot, block);
+    if (block.small) {
+      // A small copy arrives because its tile is in the picture: it is held.
+      this.small += 1;
+      block.held = true;
+    } else if (!block.held) this.idle.set(slot, block);
     return true;
   }
 
   /** A block the picture is drawn from is held: it may not make room for another. */
   hold(block) {
-    if (block.held || block.small) return;
+    if (block.held || block.slot < 0) return;
     block.held = true;
     this.idle.delete(block.slot);
+    if (block.small) this.smallIdle -= 1;
   }
 
   /** A block no longer drawn from may make room, after all the others that wait. */
   release(block) {
-    if (!block.held || block.small) return;
+    if (!block.held || block.slot < 0) return;
     block.held = false;
     this.idle.set(block.slot, block);
+    if (block.small) this.smallIdle += 1;
   }
 
   /** Take a block out of the store, and tell the tile it belonged to. */
   drop(block, giveBack = true) {
     if (block.slot < 0) return;
     this.idle.delete(block.slot);
-    if (block.small) this.small -= 1;
+    if (block.small) {
+      this.small -= 1;
+      if (!block.held) this.smallIdle -= 1;
+    }
     if (giveBack) this.free.push(block.slot);
     block.slot = -1;
     block.held = false;
@@ -676,7 +691,9 @@ class Blocks {
     // How many notches coarser than asked everything is drawn, because the store is full.
     this.coarser = 0;
     this.claimed = 0;
+    // The number of the picture being drawn, and of the one before it.
     this.frame = -1;
+    this.before = -1;
     this.pumping = false;
     this.wantedSent = "";
     this.fetching = 0;
@@ -753,10 +770,24 @@ class Blocks {
     // engine, until the rule or the projection is changed.
     const made = `${mode}:${layer.shaderControlState.fragmentMain.value}`;
     if (layer.mesospimBlockBroken === made) return this.leave(layer);
+    const frame = layer.chunkManager.chunkQueueManager.frameNumberCounter.frameNumber;
+    if (frame !== this.frame) {
+      this.before = this.frame;
+      this.frame = frame;
+      this.pumpSoon();
+    }
+    // A tile that is not part of this picture needs nothing, not even its small
+    // copy. With hundreds of tiles this is most of them, most of the time.
+    const where = this.inPicture(tile, renderContext);
+    if (where === null) {
+      this.letGo(tile);
+      return true;
+    }
+    tile.wanted = frame;
     if (!this.ready(tile, renderContext)) return tile.state === "asking" ? true : this.leave(layer);
     this.take(layer);
     if (!renderContext.emitColor) return true;
-    if (this.drawTile(tile, renderContext) === false) {
+    if (this.drawTile(tile, renderContext, where, frame) === false) {
       layer.mesospimBlockBroken = made;
       this.problem = String(layer.mesospimBlockProblem?.value ?? "the drawing program could not be made");
       console.warn("The 3D view's block drawing leaves a tile to the engine:", this.problem);
@@ -897,6 +928,8 @@ class Blocks {
     const content = tile.content;
     if (!content || this.store === null) return;
     for (const block of content.held) this.store.release(block);
+    // Its small copy may make room too, after everything else that waits.
+    if (content.small) this.store.release(content.small);
     content.held = [];
     content.missing = [];
     content.leaves = 0;
@@ -926,9 +959,29 @@ class Blocks {
       tile.next = tile.next && this.cancel(tile.next);
       return true;
     }
+    if (tile.content !== null && tile.frame !== this.frame && tile.frame !== this.before) {
+      // The tile was not in the last picture and holds another time point than
+      // the one shown now. Drawing that for a moment would be a wrong picture,
+      // so it is let go at once and the tile appears when its new copy is here.
+      this.emptyContent(tile.content);
+      tile.content = null;
+      tile.state = "asking";
+    }
     if (tile.next === null || tile.next.key !== key) {
       if (tile.next) this.cancel(tile.next);
-      if (tile.state === "refused" && tile.refusedKey === key && Date.now() < tile.askAt) return false;
+      const { store } = this;
+      if (tile.content === null && store !== null && store.free.length === 0 && store.idle.size === 0) {
+        // Every slot holds something the picture is being drawn from. Python is
+        // not asked for a copy there is no place for; the engine draws this tile
+        // until a slot comes free, which is looked for at every picture.
+        tile.state = "refused";
+        tile.why = NO_ROOM;
+        tile.noRoom = true;
+        tile.refusedKey = key;
+        return false;
+      }
+      if (tile.state === "refused" && tile.refusedKey === key && !tile.noRoom && Date.now() < tile.askAt) return false;
+      tile.noRoom = false;
       tile.next = makeContent(key);
       tile.next.places = places;
       this.askSmall(tile, tile.next);
@@ -998,6 +1051,7 @@ class Blocks {
       }
     }
     const block = { of: null, key: -1, small: true, held: false, slot: -1, copy: copies.length - 1, at: [0, 0, 0], ...rangeOf(given) };
+    block.lost = () => this.smallLost(tile, content);
     if (content === tile.content) {
       // The small copy made afresh, for a tile that has grown.
       const old = content.small;
@@ -1008,13 +1062,22 @@ class Blocks {
       this.redraw();
       return;
     }
-    if (!this.store.put(block, voxels)) {
+    let put = this.store.put(block, voxels);
+    if (!put && tile.content) {
+      // No slot is free for the new time point's copy while the old time point is
+      // still held. The old one is let go first: the tile is dark for a moment,
+      // which is better than showing a time point the operator has left.
+      this.emptyContent(tile.content);
+      tile.content = null;
+      put = this.store.put(block, voxels);
+    }
+    if (!put) {
       // Not even room for a tile's small copy: the engine draws the tile instead.
       tile.next = null;
       tile.state = "refused";
-      tile.why = "the store has no room left, not even for its small copy";
+      tile.why = NO_ROOM;
+      tile.noRoom = true;
       tile.refusedKey = content.key;
-      tile.askAt = Date.now() + ASK_AGAIN_MS;
       return;
     }
     content.small = block;
@@ -1027,6 +1090,17 @@ class Blocks {
     this.redraw();
   }
 
+  /** A tile's small copy has made room for others: the tile starts afresh when it is next in view. */
+  smallLost(tile, content) {
+    content.small = null;
+    this.emptyContent(content);
+    if (tile.content === content) {
+      tile.content = null;
+      tile.state = "asking";
+    }
+    if (tile.next === content) tile.next = null;
+  }
+
   haveStore(gl) {
     if (this.store === null) this.store = new BlockStore(gl, this.megabytes);
     return true;
@@ -1034,17 +1108,14 @@ class Blocks {
 
   // ---- choosing and drawing ---------------------------------------------------------
 
-  drawTile(tile, renderContext) {
+  /**
+   * Whether a tile is part of the picture being drawn, and if so how it lies in
+   * it. Null for a tile that is outside the view, and for one the overview
+   * picture stands in for.
+   */
+  inPicture(tile, renderContext) {
     const { layer, geometry } = tile;
-    const content = tile.content;
-    const { gl } = layer;
     const { projectionParameters } = renderContext;
-    const frame = layer.chunkManager.chunkQueueManager.frameNumberCounter.frameNumber;
-    this.anyLayer = layer;
-    if (frame !== this.frame) {
-      this.frame = frame;
-      this.pumpSoon();
-    }
     // The engine's stand-in for many tiles seen from far away: while the overview
     // picture is as sharp as the screen, it is drawn and the tiles are not.
     const rule = tile.scales[0].mesospim;
@@ -1053,19 +1124,23 @@ class Blocks {
       const turn = Math.abs(v[0] * (v[5] * v[10] - v[6] * v[9]) - v[4] * (v[1] * v[10] - v[2] * v[9]) + v[8] * (v[1] * v[6] - v[2] * v[5]));
       const asked = (getViewFrustrumDepthRange(projectionMat) / layer.depthSamplesTarget.value) ** 3;
       const finest = Math.abs(tile.scales[0].chunkLayout.detTransform * turn);
-      if (asked >= finest * rule.volume * 1.06) {
-        this.letGo(tile);
-        return;
-      }
+      if (asked >= finest * rule.volume * 1.06) return null;
     }
     const modelViewProjection = mat4.multiply(mat4.create(), projectionParameters.viewProjectionMat, geometry.toGlobal);
     const planes = getFrustrumPlanes(new Float32Array(24), modelViewProjection);
     const [ux, uy, uz] = geometry.upper;
-    if (!isAABBVisible(0, 0, 0, ux, uy, uz, planes)) {
-      this.letGo(tile);
-      return;
-    }
+    if (!isAABBVisible(0, 0, 0, ux, uy, uz, planes)) return null;
+    return { modelViewProjection, planes };
+  }
+
+  drawTile(tile, renderContext, where, frame) {
+    const { layer } = tile;
+    const content = tile.content;
+    const { gl } = layer;
+    const { projectionParameters } = renderContext;
+    const { modelViewProjection, planes } = where;
     tile.frame = frame;
+    this.store.hold(content.small);
     // The blocks are chosen again only when the view, or what is in the store, has changed.
     const pixels = this.pixels * 2 ** this.coarser;
     const { seen } = tile;
@@ -1280,7 +1355,8 @@ class Blocks {
     const { copies } = geometry;
     const view = eyeOf(geometry, projectionParameters, projectionParameters.height);
     const leaves = [];
-    const complete = chooseBlocks(geometry, view, planes, pixels, store.room, isAABBVisible, (copy, block, distance) => {
+    // Never fewer than one: a tile drawn from its small copy alone always fits.
+    const complete = chooseBlocks(geometry, view, planes, pixels, Math.max(1, store.room), isAABBVisible, (copy, block, distance) => {
       leaves.push(copy, block[0], block[1], block[2], distance);
     });
     if (!complete) {
@@ -1415,7 +1491,7 @@ class Blocks {
       const content = tile.content;
       if (content === null) continue;
       if (tile.frame < frame) {
-        if (content.held.length > 0 || content.missing.length > 0) this.letGo(tile);
+        if (content.held.length > 0 || content.missing.length > 0 || content.small?.held) this.letGo(tile);
         continue;
       }
       active = true;
@@ -1429,7 +1505,9 @@ class Blocks {
     if (active) this.beat = setTimeout(() => this.pumpSoon(), 500);
     // When the view asks for more than the store holds, everything is chosen a
     // notch coarser; when it asks for much less again, a notch finer.
-    if (claim > store.room) {
+    // Coarser than every copy a tile has changes nothing any more, so the count
+    // stops there; it then also takes only moments to come back.
+    if (claim > store.room && this.coarser < MOST_COPIES) {
       this.coarser += 1;
       this.redraw();
       return;
@@ -1533,9 +1611,11 @@ class Blocks {
     let missing = 0;
     let blocks = 0;
     let tableBytes = 0;
-    // How many tiles (counted once for each channel) are drawn from blocks, how
-    // many still wait for their small copy, and how many are left to the engine.
-    const drawn = { blocks: 0, waiting: 0, engine: 0 };
+    // Of the tiles in the picture (counted once for each channel): how many are
+    // drawn from blocks, how many still wait for their small copy, and how many
+    // are left to the engine. `away` counts the tiles that are not in the picture:
+    // out of view, or stood in for by the overview picture.
+    const drawn = { blocks: 0, waiting: 0, engine: 0, away: 0 };
     // Why tiles are left to the engine: each reason with the number of tiles.
     const refused = {};
     const count = (reason) => {
@@ -1550,7 +1630,8 @@ class Blocks {
     // the finest. The tiles' small copies are not counted.
     const byCopy = {};
     for (const tile of this.tiles) {
-      if (tile.content !== null) drawn.blocks += 1;
+      if (tile.wanted !== this.frame) drawn.away += 1;
+      else if (tile.content !== null) drawn.blocks += 1;
       else if (tile.state === "refused") count(tile.why);
       else drawn.waiting += 1;
       if (tile.content === null) continue;
