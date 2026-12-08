@@ -3,6 +3,10 @@
 Written on 2026-12-08, against the Data viewer branch `data-viewer-py312` as it stood at commit
 `105c4ac`. Nothing in this file is built. It is a plan to be argued with.
 
+Changed on 2026-12-08: the viewer has to work properly with datasets of about one terabyte, as
+BigVolumeViewer does. Section 4 is new and says what that asks for; the steps, the gate, the
+risks and the questions were extended to match.
+
 A few words that are used throughout:
 
 - **The engine** is Neuroglancer, the program that draws the picture inside the Volume Viewer
@@ -73,8 +77,10 @@ change in how the copy is chosen.
 
 1. **Detail by distance.** Each part of the specimen is drawn from the copy that suits how
    large it appears on the screen. Close is sharp, far is coarse, and nobody has to set it.
-2. **It stays within the memory it is given**, on the graphics card and in the computer. When
-   there is not enough room, the far parts become coarser first.
+2. **It works with a dataset of about one terabyte**, in the flat view and in 3D, as
+   BigVolumeViewer does. For this the viewer has to stay within the memory it is given, on the
+   graphics card and in the computer. When there is not enough room, the picture becomes
+   coarser; it never stalls and the window never goes blank.
 3. **Never a hole.** While a fine chunk loads, the coarser one is shown in its place.
 4. **It stays smooth while you turn the specimen**, as it does now.
 5. **Everything else keeps working**: several tiles, several channels, contrast and colour,
@@ -87,7 +93,73 @@ And what this plan does not try to do:
 - Surfaces, shading or lighting effects.
 - A second viewer beside the first. One window, one set of controls.
 
-## 4. How others do it
+## 4. Working with a dataset of one terabyte
+
+**Why it can work at all.** BigVolumeViewer shows a terabyte for the same reason that our flat
+view already can: what is loaded depends on the screen, not on the dataset. A screen has a few
+million pixels, so only a small part of the data can ever be seen at once, provided each part
+is taken from the copy that suits its distance. Detail by distance is therefore not an extra
+for large data. It is the thing that makes large data possible in 3D.
+
+**What one terabyte is, in the viewer's terms.** These are sums, not measurements.
+
+- About 500 billion voxels of 16 bits.
+- About 120,000 chunks at the full image, with the writer's chunks of 64 x 256 x 256 voxels,
+  each about 8 MB once it is unpacked.
+- The graphics card's share is at most 4,000 MB unless the configuration says otherwise
+  (`memory.py`). That is 0.4 % of the dataset.
+
+**What a 3D view needs.** In "Max" and "Blend" nothing hides anything else, so the whole depth
+in view counts. With detail by distance, and a panel of 1000 x 1000 pixels:
+
+| Detail | Needed for each doubling of the distance in view, per channel |
+|---|---|
+| 1 pixel per voxel | about 1.7 GB |
+| 2 pixels per voxel | about 0.2 GB |
+| 4 pixels per voxel | about 0.03 GB |
+
+A view from close up easily spans three or four doublings, and copies come in steps of two and
+chunks are loaded whole, so the real need is higher than the table. The conclusion holds
+either way: **how sharp the 3D view can be is set by the graphics card's memory and the size of
+the panel, not by the size of the dataset.** On a card that gives the viewer 4 GB, that is
+somewhere between one and two pixels per voxel for one channel.
+
+**What this adds to the plan.**
+
+1. **Nothing may ever look at every chunk.** With 120,000 chunks, the rule that chooses what
+   to draw has to walk from large cells to small ones and stop at whatever is out of view or
+   far away. The cells of stage 1 do this. The engine's own way of going through one copy does
+   it too.
+2. **Two ceilings, not one.** Memory is one. The number of chunks drawn in a frame is the
+   other, because the engine does a fixed amount of work for each. At 4 GB that can be a
+   thousand chunks or more for a channel. When either ceiling is reached the view becomes
+   coarser, and the 3D card says so.
+3. **Many tiles at a middle distance.** Far out, the overview stands in for all tiles. Close
+   up, few tiles are in view. In between, dozens of tiles are in view at once, each a source of
+   its own. This is where a large acquisition is most likely to be slow, in the flat view too,
+   and it has to be measured.
+4. **Opening must not cost minutes.** A terabyte is hundreds of tiles and, without shards,
+   more than a hundred thousand files. The viewer already avoids listing old acquisitions file
+   by file; this needs to be measured at this size, on the drive where such data really lies.
+5. **The chunks have to be small enough.** Detail by distance can only load whole chunks. A
+   note in `main.js` records a dataset with chunks of 240 MB; with such chunks no viewer can
+   load "just the part in front". The promise of one terabyte is for data saved as the
+   microscope's OME-Zarr writers save it. Runs saved as TIFF, raw or HDF5 open, but their
+   smaller copies are made by reading the large one, which is slow at this size.
+6. **A dataset to test with.** A terabyte cannot be kept in the test suite. The viewer's server
+   can already hand out stores that exist only in memory, so a pretend dataset of one terabyte
+   can be made that produces each chunk when it is asked for and costs no disk. The page tests
+   then count what is loaded and drawn at full size. One real dataset on the microscope
+   computer is still needed at the end.
+
+**What it does to the choice between A and B.** It does not change the order. It does make
+stage 2 more likely. Stage 1 draws chunk by chunk, so its cost grows with the number of chunks
+in view, and at this size that number is large. BigVolumeViewer draws in one pass, whose cost
+does not depend on the number of blocks. Everything stage 1 builds is needed for stage 2 as
+well: the cells, loading coarse copies first, the two ceilings, and the test dataset. Only the
+drawing would be replaced.
+
+## 5. How others do it
 
 **BigVolumeViewer** (Fiji, by Tobias Pietzsch) is the model. As far as I remember its source,
 it works like this, and this should be read again before anything is built on it:
@@ -115,7 +187,7 @@ WebGPU arrived in Chromium 113. So inside the mesoSPIM window only WebGL 2 is av
 older way, which the engine itself uses. WebGL 2 can do everything the method needs; it is
 only less convenient.
 
-## 5. Three ways to build it
+## 6. Three ways to build it
 
 | | A. Teach the engine detail by distance | B. Our own 3D drawing inside the engine | C. A separate 3D viewer |
 |---|---|---|---|
@@ -147,7 +219,7 @@ The reasons:
 
 C is not recommended at all.
 
-## 6. Stage 1: detail by distance inside the engine
+## 7. Stage 1: detail by distance inside the engine
 
 Each step ends in something that can be checked. The steps are small on purpose, in the way the
 viewer was built so far: try it, measure it, and keep only what works.
@@ -158,7 +230,11 @@ Before anything is changed, fix three or four views and write down the numbers f
 page tests already count such things for the many-tiles work.
 
 - **The views:** a whole tile from outside; the same tile zoomed in to a small structure near
-  the front; the view from inside a large specimen; an acquisition of many tiles.
+  the front; the view from inside a large specimen; an acquisition of many tiles, from far
+  away, from a middle distance and close up.
+- **The sizes:** a small dataset, and the pretend dataset of one terabyte from section 4,
+  which is built first. The flat view is measured on it as well as the 3D view, and so is the
+  time it takes to open.
 - **The numbers:** which copy is drawn; how many chunks are loaded and drawn; how much memory
   is used on the graphics card; how long a frame takes while turning; how long until the picture
   is sharp after a move.
@@ -166,7 +242,7 @@ page tests already count such things for the many-tiles work.
   save a run as BigDataViewer HDF5, which Fiji opens directly. This settles what "right" looks
   like on our data, and it costs an hour.
 
-Step 0 also needs your eyes: section 9 lists the questions.
+Step 0 also needs your eyes: section 10 lists the questions.
 
 ### Step 1. Divide the specimen into cells, and give each cell a copy
 
@@ -207,14 +283,15 @@ are asked for nearest first.
 Check: a page test that slows the loading down and asserts that no cell in view is ever empty,
 in the way the existing tests assert that no plane is ever blank.
 
-### Step 4. Stay within the memory
+### Step 4. Stay within the two ceilings
 
-The page adds up what the chosen cells would need. If that is more than the graphics card's
-share (the limit that `memory.py` suggests or the configuration sets), the rule is relaxed for
-the whole view until it fits, and the 3D card says so.
+The page adds up what the chosen cells would need: the memory, against the graphics card's
+share (the limit that `memory.py` suggests or the configuration sets), and the number of chunks
+that would be drawn in a frame. If either is over its ceiling, the rule is relaxed for the
+whole view until both fit, and the 3D card says so.
 
-Check: the zoomed-in and the from-inside views of step 0 stay under the limit, on a dataset
-large enough to break today's view.
+Check: on the pretend dataset of one terabyte, the zoomed-in and the from-inside views stay
+under both ceilings, and the window stays alive however the view is moved.
 
 ### Step 5. The controls and what they say
 
@@ -246,13 +323,15 @@ Windows computer with its own graphics card. Headless tests here cannot stand in
 Stage 1 is good enough, and stage 2 is not started, if on the views of step 0:
 
 - the front is drawn from the finest copy when zoomed in, within the memory limit;
+- this holds on a dataset of one terabyte as it does on a small one, and such a dataset opens
+  in a time you find acceptable;
 - turning the specimen is as smooth as today, or smoother;
 - the picture is never empty while it loads;
 - and you look at it and the complaint is gone.
 
 If one of these fails, the numbers say which, and that decides what stage 2 is for.
 
-## 7. Stage 2, only if needed: our own drawing in one pass
+## 8. Stage 2, only if needed: our own drawing in one pass
 
 This is way B. It is sketched here so that the choice at the gate is an informed one, not as a
 commitment.
@@ -276,7 +355,7 @@ What would have to be found out first:
 
 It should be planned in detail only when the gate says it is needed.
 
-## 8. Risks
+## 9. Risks
 
 - **A visible seam where a fine cell meets a coarse one.** A smaller copy is an average, so a
   small bright spot is dimmer in it. In "Max" this can show as a step in brightness at a cell's
@@ -285,6 +364,11 @@ It should be planned in detail only when the gate says it is needed.
 - **The cost of drawing many chunks.** The engine does a fixed amount of work per chunk drawn.
   The rule keeps the count bounded, because far cells are few and large, but step 0 and step 2
   must show the numbers.
+- **Many tiles at a middle distance** may be slow whatever is done inside one tile (section 4,
+  point 3). If so, a second overview at a middle size, or one picture per group of tiles, would
+  be the next thing to try.
+- **Datasets with very large chunks** cannot be shown in fine detail in 3D by any rule. The
+  viewer should say so on the picture and stay on a coarser copy.
 - **Edits to the engine have to be carried along.** Each edit is tied to a piece of the
   engine's text and fails loudly when the engine changes, as the existing ones do. More edits
   mean more to carry when the engine is updated.
@@ -293,17 +377,21 @@ It should be planned in detail only when the gate says it is needed.
 - **The estimates are rough.** Stage 1 looks like a matter of days to a couple of weeks of
   work with its tests, and stage 2 like months. Step 0 and step 1 will tell more.
 
-## 9. What I need from you
+## 10. What I need from you
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, or the look of "Blend"?
 2. **Which projection do you use**, mostly "Max" or mostly "Blend"? Stage 1 serves both. A
    wish for "Blend" in which the front hides the back would point towards stage 2.
-3. **What is a typical dataset**: how many tiles and channels, and how large is a tile?
-4. **Which graphics card is in the microscope computer**, and how much of it may the viewer
+3. **What does a dataset of one terabyte look like for you**: how many tiles, channels and
+   time points, and how large is a tile? A terabyte of many time points is a much easier case
+   than a terabyte of one large specimen.
+4. **In which format is it saved, and where does it lie**: OME-Zarr from the microscope's
+   writer or something else, on a local disk or on a network drive?
+5. **Which graphics card is in the microscope computer**, and how much of it may the viewer
    use while the camera runs?
-5. **Where should this file live?** It was written beside the assistant's plan files because
-   that is where plan files have gone so far, but it belongs to the Data viewer.
+6. **Is the microscope computer the only place** where a terabyte has to be looked at, or
+   also an office computer that reads the data over the network?
 
 ## Sources
 
