@@ -9,6 +9,12 @@ For the eighth, the source of BigVolumeViewer was read, which this review still 
 checked. Kiln has not been tried. What follows is the review as it was written, against the
 earlier text of the plan.
 
+Added later still on 2026-12-08: the plan was then rewritten around a different route. It now
+goes directly to the method of BigVolumeViewer and Kiln, built inside the engine, which this
+review calls "stage 2" or "way B". Points 2 and 3 below, about the size of "way A" and the
+number of chunks drawn, were among the reasons. The text this review refers to is at commit
+`56407b0` of this branch.
+
 One caution before you read on. This review was written by the author of the plan. I looked
 for weak points as hard as I could, and I checked facts again where I could, but it is not an
 independent read. If the plan is going to cost weeks of work, a second reader would be worth
