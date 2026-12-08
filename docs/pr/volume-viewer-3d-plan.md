@@ -5,7 +5,8 @@ Written on 2026-12-08, against the Data viewer branch `data-viewer-py312` as it 
 
 Changed on 2026-12-08: the viewer has to work properly with datasets of about one terabyte, as
 BigVolumeViewer does. Section 4 is new and says what that asks for; the steps, the gate, the
-risks and the questions were extended to match.
+risks and the questions were extended to match. Later the same day four of the questions were
+answered; the answers are in section 10, "What is decided".
 
 A few words that are used throughout:
 
@@ -232,8 +233,8 @@ page tests already count such things for the many-tiles work.
 - **The views:** a whole tile from outside; the same tile zoomed in to a small structure near
   the front; the view from inside a large specimen; an acquisition of many tiles, from far
   away, from a middle distance and close up.
-- **The sizes:** a small dataset, and the pretend dataset of one terabyte from section 4,
-  which is built first. The flat view is measured on it as well as the 3D view, and so is the
+- **The sizes:** a small dataset, and the two pretend datasets of one terabyte from sections 4
+  and 10 (one large specimen, and a run of many time points), which are built first. The flat view is measured on it as well as the 3D view, and so is the
   time it takes to open.
 - **The numbers:** which copy is drawn; how many chunks are loaded and drawn; how much memory
   is used on the graphics card; how long a frame takes while turning; how long until the picture
@@ -242,7 +243,7 @@ page tests already count such things for the many-tiles work.
   save a run as BigDataViewer HDF5, which Fiji opens directly. This settles what "right" looks
   like on our data, and it costs an hour.
 
-Step 0 also needs your eyes: section 10 lists the questions.
+Step 0 also needs your eyes: section 10 lists the questions that are still open.
 
 ### Step 1. Divide the specimen into cells, and give each cell a copy
 
@@ -377,21 +378,52 @@ It should be planned in detail only when the gate says it is needed.
 - **The estimates are rough.** Stage 1 looks like a matter of days to a couple of weeks of
   work with its tests, and stage 2 like months. Step 0 and step 1 will tell more.
 
-## 10. What I need from you
+## 10. What is decided, and what is still open
+
+### What is decided (2026-12-08)
+
+- **Both kinds of terabyte have to work**: one large specimen without time points, and a run
+  of many time points. The large specimen is the hard case and sets the design. A run of many
+  time points is shown one time point at a time, which the viewer already does, so there the
+  work is in opening it and in stepping through time. The tests get one pretend dataset of each
+  kind.
+- **The format is OME-Zarr.** The promise of one terabyte is made for OME-Zarr as the
+  microscope's writers save it, with its smaller copies. A plain Zarr array without smaller
+  copies cannot be shown at this size by any viewer, because there is nothing coarse to draw
+  from far away; it would first have to be given its copies.
+- **The microscope computer is the place where data is looked at**, for now. A viewer for
+  other computers would be welcome later. Nothing is built for that now, but nothing may stand
+  in its way: the 3D work stays inside the page, and the page keeps running in an ordinary
+  browser as it does today (`Viewer.open_in_browser`). What "later" would add is serving the
+  page and the data to another computer, which is a question of the network and of who may
+  read the data, not of the drawing.
+- **A graphics card is required for a smooth 3D view.** The viewer will say so plainly when it
+  finds none, and will not try to draw a large volume without one.
+
+### What follows for the graphics card
+
+The microscope computer has a GeForce GTX 1080 Ti with 11 GB, as noted in the assistant's plan
+files. Two things follow.
+
+- **The viewer's share.** By itself the viewer takes half of the card's memory and at most
+  4,000 MB. On this card the configuration could give it more, and section 4 shows that more
+  memory is directly more sharpness.
+- **The card may be shared.** If a local model for the AI Assistant runs on the same card, it
+  takes between 6 and 10 GB of the 11. The viewer and the model then cannot both have what they
+  want. This has to be decided before either is given its share: which of the two has the card
+  while an acquisition is looked at.
+
+### What is still open
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, or the look of "Blend"?
 2. **Which projection do you use**, mostly "Max" or mostly "Blend"? Stage 1 serves both. A
    wish for "Blend" in which the front hides the back would point towards stage 2.
-3. **What does a dataset of one terabyte look like for you**: how many tiles, channels and
-   time points, and how large is a tile? A terabyte of many time points is a much easier case
-   than a terabyte of one large specimen.
-4. **In which format is it saved, and where does it lie**: OME-Zarr from the microscope's
-   writer or something else, on a local disk or on a network drive?
-5. **Which graphics card is in the microscope computer**, and how much of it may the viewer
-   use while the camera runs?
-6. **Is the microscope computer the only place** where a terabyte has to be looked at, or
-   also an office computer that reads the data over the network?
+3. **How large is a tile, and how many tiles and channels** does a large specimen have? The
+   pretend dataset should be shaped like a real one.
+4. **Does such data lie on a local disk or on a network drive** when it is looked at?
+
+None of these holds up step 0.
 
 ## Sources
 
