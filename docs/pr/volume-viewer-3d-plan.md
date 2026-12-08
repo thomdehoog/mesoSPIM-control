@@ -244,13 +244,29 @@ Two things in it matter for us.
   therefore exists there as well, and looking at our own data in BigVolumeViewer will show how
   much it disturbs.
 
-**On the web**, a search found two things worth knowing about. Neither was tried by us.
+**On the web**, a search found two things worth knowing about. Neither was run by us.
 
-- **Kiln**, an open viewer that streams OME-Zarr into a cache on the graphics card in the same
-  spirit. It needs WebGPU, a newer way for a web page to use the graphics card. An ordinary
-  modern browser has it, so an hour with Kiln on one of our datasets is part of the first look
-  in section 7. It would also tell us something about the later wish to look at data away from
-  the microscope computer.
+- **Kiln**, an open viewer for the web browser. Its source and documents were read on
+  2026-12-08 (commit `03dc8d9`, version 0.6.1); it was not run. It does work with data larger
+  than memory, by the same method as BigVolumeViewer:
+  - It keeps a store of blocks on the graphics card whose size is set by a memory budget, about
+    1.3 GB unless set otherwise, and not by the dataset. Its documents say that a volume of
+    100 MB and one of 100 GB get the same store.
+  - Starting from the coarsest copy, it splits a block into finer ones wherever a voxel would
+    cover more than a set number of pixels of the screen. Blocks that are out of view, known to
+    be empty, or not reached by any line of sight are left out, and the least recently used
+    blocks are thrown out when the store is full.
+  - It reads OME-Zarr of versions 0.4 and 0.5 with 16-bit data, and copies that halve only some
+    of the directions, as our writer's first copies do.
+  - It has a maximum projection, a view in which the front hides the back, and surfaces.
+
+  What stands between it and us: it needs WebGPU, a newer way for a web page to use the
+  graphics card, so it cannot run in the mesoSPIM window. It shows up to four channels and one
+  time point at a time. I found no way in it to show many tiles side by side, and its examples
+  are of a few gigabytes, so one terabyte in tiles is not something it claims. An ordinary
+  modern browser has WebGPU, so an hour with Kiln on one tile of our data is part of the first
+  look in section 7. It would also tell us something about the later wish to look at data away
+  from the microscope computer.
 - **Residency Octree**, a research system from 2023 for many channels, also on WebGPU.
 
 **Why none of them can be dropped into our window.** The Volume Viewer window shows its page in
@@ -686,8 +702,11 @@ for large datasets. The others do not hold anything up.
   the default settings (`VolumeViewerOptions.java`). The program was not run.
   The BigDataViewer paper describes the loading of coarse copies first and the stand-ins
   (<https://arxiv.org/pdf/1412.0488>).
-- Kiln, found by a search and not tried
-  (<https://dev.to/mpanknin/kiln-webgpu-native-out-of-core-volume-rendering-for-multi-gb-datasets-2alb>,
-  <https://github.com/ome/ngff/pull/498>).
+- Kiln: its source and documents at commit `03dc8d9` (<https://github.com/mpanknin/kiln-render>),
+  read for the memory budget (`docs/architecture/memory-budget.md`), the choice of blocks
+  (`docs/architecture/streaming.md`) and what it reads (`docs/data/ome-zarr.md`). It was not
+  run. The announcement and the note that lists it among OME-Zarr tools:
+  <https://dev.to/mpanknin/kiln-webgpu-native-out-of-core-volume-rendering-for-multi-gb-datasets-2alb>,
+  <https://github.com/ome/ngff/pull/498>.
 - Residency Octree, found by a search and not tried
   (<https://vcg.seas.harvard.edu/publications/20231023-residency-octree>).
