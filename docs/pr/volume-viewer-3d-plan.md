@@ -741,6 +741,42 @@ the 3D work is finished, no time is spent on working round the old browser's lim
 smoothing between voxels can move from "later" into the plan. If Qt6 arrives later or not at
 all, the plan stands as written. Either way the 3D work does not wait for it.
 
+### Other ways to a current browser: pywebview, or the computer's own browser
+
+Asked on 2026-12-08. Qt6 is not the only way to get a current browser under the viewer.
+
+**pywebview** is a small Python library that shows a web page in a plain window, using the
+browser that comes with the operating system. On Windows that is Microsoft's WebView2, which is
+the current Edge browser and is kept up to date by Windows. I read its documents; I did not run
+it, and on this Linux computer it would use a different browser anyway.
+
+- **What it would give:** a current browser, with WebGPU, without moving mesoSPIM to Qt6.
+- **Why it would work with the viewer:** the viewer's page talks to Python through the viewer's
+  own small local server, not through Qt (`server.py`). The page does not care which window
+  shows it.
+- **What it costs:**
+  - pywebview has to run in a program of its own, because it needs to be the main thread of
+    its program and mesoSPIM's Qt already is. The Volume Viewer is a window of its own today,
+    so on screen little would change, but mesoSPIM would start and stop a second program.
+  - The Qt parts of the Volume Viewer window (`window.py`) would need a new home.
+  - One more package for mesoSPIM to depend on, and the WebView2 runtime on the computer
+    (part of Windows 11, and normally present on Windows 10).
+  - The browser's version is whatever Windows has installed, so it can change between two
+    sessions without anyone deciding it.
+
+**The computer's own browser** needs nothing new: `Viewer.open_in_browser` already opens the
+same page in Edge or Chrome. It has a browser's frame round it and is not started from the
+mesoSPIM menu, but it is a current browser today.
+
+**What follows for this plan** is the same as for Qt6: the route does not change, because the
+engine draws with WebGL 2 everywhere. Two practical things do follow.
+
+- The probe of step 0 is also opened in Edge on the microscope computer. That costs minutes
+  and shows, on the real graphics card, how much a current browser gains over the window's old
+  one.
+- If Qt6 is far away and the old browser turns out to be in the way, pywebview is the smaller
+  step. If Qt6 is coming soon, pywebview would be a detour.
+
 ### What is still open
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
@@ -789,6 +825,9 @@ plan for large datasets.
   and asked from a small page. It reports Chromium 140.0.7339.264, WebGL 2 with the extension
   `EXT_texture_norm16`, and a `navigator.gpu` object (with the browser's switch for WebGPU
   set), but no WebGPU adapter on a computer without a graphics card.
+- pywebview: its documents for version 6.1, found by a search and not run
+  (<https://sources.debian.org/src/python-pywebview/6.1%2Bdfsg-1/docs/guide/web_engine.md>),
+  and Microsoft's notes on WebView2 (<https://learn.microsoft.com/en-US/microsoft-edge/webview2>).
 - BigVolumeViewer: its source at commit `ea965b8`
   (<https://github.com/bigdataviewer/bigvolumeviewer-core>), read for how a copy is chosen for
   a block (`blockmath/MipmapSizes.java`), the lookup table (`render/VolumeBlocks.java`), the
