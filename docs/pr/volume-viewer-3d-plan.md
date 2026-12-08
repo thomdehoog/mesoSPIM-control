@@ -307,6 +307,7 @@ under both ceilings, and the window stays alive however the view is moved.
 The existing page tests are run unchanged, and tests are added for the cases that this change
 touches:
 
+- "Max" and "Blend", each on every view of step 0;
 - several tiles and several channels, and where two tiles overlap;
 - the overview for many tiles, which must hand over to the tiles as before;
 - a run that is being acquired, and a time lapse;
@@ -397,6 +398,11 @@ It should be planned in detail only when the gate says it is needed.
   browser as it does today (`Viewer.open_in_browser`). What "later" would add is serving the
   page and the data to another computer, which is a question of the network and of who may
   read the data, not of the drawing.
+- **"Max" and "Blend" both have to work properly**, at every step of the plan. Both exist
+  today and both stay; "Min" comes along at no cost. Every check of stage 1 is therefore made
+  in "Max" and in "Blend". The seam between a fine and a coarse cell is the thing to watch in
+  "Max", and that each part of the specimen is added up exactly once is the thing to watch in
+  "Blend".
 - **A graphics card is required for a smooth 3D view.** The viewer will say so plainly when it
   finds none, and will not try to draw a large volume without one.
 
@@ -418,17 +424,17 @@ files. Two things follow.
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, or the look of "Blend"?
-2. **Which projection matters to you**, "Max" or "Blend"? The 3D card offers both, and "Min".
+2. **Should "Blend" one day hide what lies behind?** Today, and after stage 1, the front does
+   not hide the back in either projection. For reference, what the three projections show:
    - *Max* shows, for every pixel, the brightest voxel that lies behind it. Fine bright
      structures stand out and nothing is ever hidden, but there is little sense of what is in
      front and what is behind. It is the maximum projection a microscopist knows.
    - *Blend* adds up every voxel behind a pixel, as strongly as the Gain slider says. Thick or
      dense regions then look heavier than thin ones, which gives more sense of a body, and a
-     dim haze can wash the picture out. In the engine's version the front still does not hide
-     the back.
+     dim haze can wash the picture out.
    - *Min* shows the darkest voxel, for specimens that are dark on a bright ground.
 
-   Stage 1 serves all three. A wish for a view in which the front hides the back would point
+   A wish for a view in which the front hides the back, like a solid object, would point
    towards stage 2.
 3. **How large is a tile, and how many tiles and channels** does a large specimen have? The
    pretend dataset should be shaped like a real one.
