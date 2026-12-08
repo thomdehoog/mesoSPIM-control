@@ -179,6 +179,727 @@ var init_legacy_browser = __esm({
   }
 });
 
+// node_modules/neuroglancer/lib/util/abort.js
+function scopedAbortCallback(signal, callback) {
+  if (signal === void 0) return void 0;
+  if (signal.aborted) {
+    callback(signal.reason);
+    return void 0;
+  }
+  function wrappedCallback() {
+    callback(this.reason);
+  }
+  signal.addEventListener("abort", wrappedCallback, { once: true });
+  return {
+    [Symbol.dispose]() {
+      signal.removeEventListener("abort", wrappedCallback);
+    }
+  };
+}
+function promiseWithResolversAndAbortCallback(signal, abortCallback) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const cleanup = scopedAbortCallback(signal, abortCallback);
+  return {
+    promise,
+    resolve: (value) => {
+      cleanup == null ? void 0 : cleanup[Symbol.dispose]();
+      resolve(value);
+    },
+    reject: (reason) => {
+      cleanup == null ? void 0 : cleanup[Symbol.dispose]();
+      reject(reason);
+    }
+  };
+}
+function raceWithAbort(promise, signal) {
+  if (signal === void 0) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const cleanup = scopedAbortCallback(signal, (reason) => {
+      reject(reason);
+    });
+    promise.then(
+      (value) => {
+        cleanup == null ? void 0 : cleanup[Symbol.dispose]();
+        resolve(value);
+      },
+      (reason) => {
+        cleanup == null ? void 0 : cleanup[Symbol.dispose]();
+        reject(reason);
+      }
+    );
+  });
+}
+var SharedAbortController;
+var init_abort = __esm({
+  "node_modules/neuroglancer/lib/util/abort.js"() {
+    "use strict";
+    init_legacy_browser();
+    init_worker_landed();
+    init_worker_blocks();
+    SharedAbortController = class {
+      consumers = /* @__PURE__ */ new Map();
+      controller = new AbortController();
+      retainCount = 0;
+      get signal() {
+        return this.controller.signal;
+      }
+      addConsumer(signal) {
+        if (this.controller.signal.aborted) return void 0;
+        if (signal !== void 0) {
+          let wrappedCallback2 = function() {
+            self2.consumers.delete(wrappedCallback2);
+            if (--self2.retainCount === 0) {
+              self2.controller.abort();
+              self2[Symbol.dispose]();
+            }
+          };
+          var wrappedCallback = wrappedCallback2;
+          if (signal.aborted) return;
+          const self2 = this;
+          signal.addEventListener("abort", wrappedCallback2, { once: true });
+        }
+        ++this.retainCount;
+      }
+      [Symbol.dispose]() {
+        for (const [wrappedCallback, signal] of this.consumers) {
+          signal.removeEventListener("abort", wrappedCallback);
+        }
+        this.consumers.clear();
+        this.retainCount = 0;
+      }
+      // Marks this controller as started. Aborts if there are no consumers.
+      start() {
+        if (this.retainCount === 0) {
+          this.controller.abort();
+        }
+      }
+    };
+  }
+});
+
+// node_modules/neuroglancer/lib/util/disposable.js
+function invokeDisposer(disposer) {
+  if (typeof disposer === "object") {
+    disposer.dispose();
+  } else {
+    disposer();
+  }
+}
+function invokeDisposers(disposers) {
+  for (let i = disposers.length; i > 0; --i) {
+    invokeDisposer(disposers[i - 1]);
+  }
+}
+function registerEventListener(target2, type, listener, options) {
+  target2.addEventListener(type, listener, options);
+  return () => target2.removeEventListener(type, listener, options);
+}
+var DEBUG_REF_COUNTS, RefCounted, RefCountedValue;
+var init_disposable = __esm({
+  "node_modules/neuroglancer/lib/util/disposable.js"() {
+    "use strict";
+    init_legacy_browser();
+    init_worker_landed();
+    init_worker_blocks();
+    DEBUG_REF_COUNTS = false;
+    RefCounted = class {
+      refCount = 1;
+      wasDisposed;
+      disposers;
+      addRef() {
+        ++this.refCount;
+        return this;
+      }
+      disposedStacks;
+      dispose() {
+        if (DEBUG_REF_COUNTS) {
+          (this.disposedStacks = this.disposedStacks || []).push(new Error().stack);
+        }
+        if (--this.refCount !== 0) {
+          return;
+        }
+        this.refCountReachedZero();
+      }
+      [Symbol.dispose]() {
+        this.dispose();
+      }
+      refCountReachedZero() {
+        this.disposed();
+        const { disposers } = this;
+        if (disposers !== void 0) {
+          invokeDisposers(disposers);
+          this.disposers = void 0;
+        }
+        this.wasDisposed = true;
+      }
+      disposed() {
+      }
+      registerDisposer(f) {
+        const { disposers } = this;
+        if (disposers == null) {
+          this.disposers = [f];
+        } else {
+          disposers.push(f);
+        }
+        return f;
+      }
+      unregisterDisposer(f) {
+        const { disposers } = this;
+        if (disposers != null) {
+          const index = disposers.indexOf(f);
+          if (index !== -1) {
+            disposers.splice(index, 1);
+          }
+        }
+        return f;
+      }
+      registerEventListener(target2, type, listener, options) {
+        this.registerDisposer(
+          registerEventListener(target2, type, listener, options)
+        );
+      }
+      registerCancellable(cancellable) {
+        this.registerDisposer(() => {
+          cancellable.cancel();
+        });
+        return cancellable;
+      }
+    };
+    RefCountedValue = class extends RefCounted {
+      constructor(value) {
+        super();
+        this.value = value;
+      }
+    };
+  }
+});
+
+// node_modules/neuroglancer/lib/util/progress_listener.js
+function getId(span) {
+  return span.id;
+}
+var ProgressSpan, MultiSet, KeyedMultiSet, ProgressSpanSet, MultiConsumerProgressListener;
+var init_progress_listener = __esm({
+  "node_modules/neuroglancer/lib/util/progress_listener.js"() {
+    "use strict";
+    init_legacy_browser();
+    init_worker_landed();
+    init_worker_blocks();
+    ProgressSpan = class {
+      constructor(listener, options) {
+        this.listener = listener;
+        const { id = Math.random(), startTime = Date.now(), message } = options;
+        this.id = id;
+        this.startTime = startTime;
+        this.message = message;
+        listener.addSpan(this);
+      }
+      id;
+      startTime;
+      message;
+      [Symbol.dispose]() {
+        this.listener.removeSpan(this.id);
+      }
+    };
+    MultiSet = class {
+      items = /* @__PURE__ */ new Map();
+      add(item) {
+        const { items } = this;
+        const count = (items.get(item) ?? 0) + 1;
+        items.set(item, count);
+        return count;
+      }
+      delete(item) {
+        const { items } = this;
+        let count = items.get(item);
+        if (count > 1) {
+          count -= 1;
+          items.set(item, count);
+          return count;
+        }
+        items.delete(item);
+        return 0;
+      }
+      has(item) {
+        return this.items.has(item);
+      }
+      keys() {
+        return this.items.keys();
+      }
+      entries() {
+        return this.items.entries();
+      }
+      [Symbol.iterator]() {
+        return this.items.keys();
+      }
+    };
+    KeyedMultiSet = class {
+      constructor(getKey) {
+        this.getKey = getKey;
+      }
+      items = /* @__PURE__ */ new Map();
+      add(item) {
+        const { items } = this;
+        const key = this.getKey(item);
+        const obj = items.get(key);
+        if (obj === void 0) {
+          items.set(key, { value: item, count: 1 });
+          return 1;
+        } else {
+          return obj.count += 1;
+        }
+      }
+      delete(item) {
+        return this.deleteKey(this.getKey(item));
+      }
+      deleteKey(key) {
+        const { items } = this;
+        const obj = items.get(key);
+        if (obj !== void 0 && obj.count > 1) {
+          return obj.count -= 1;
+        }
+        items.delete(key);
+        return 0;
+      }
+      has(item) {
+        return this.items.has(this.getKey(item));
+      }
+      *[Symbol.iterator]() {
+        for (const obj of this.items.values()) {
+          yield obj.value;
+        }
+      }
+    };
+    ProgressSpanSet = class extends KeyedMultiSet {
+      constructor() {
+        super(getId);
+      }
+    };
+    MultiConsumerProgressListener = class {
+      spans = new ProgressSpanSet();
+      listeners = new MultiSet();
+      addSpan(span) {
+        if (this.spans.add(span) !== 1) return;
+        for (const listener of this.listeners) {
+          listener.addSpan(span);
+        }
+      }
+      removeSpan(spanId) {
+        if (this.spans.deleteKey(spanId) !== 0) return;
+        for (const listener of this.listeners) {
+          listener.removeSpan(spanId);
+        }
+      }
+      addListener(listener) {
+        if (listener === void 0) return;
+        if (this.listeners.add(listener) !== 1) return;
+        for (const span of this.spans) {
+          listener.addSpan(span);
+        }
+      }
+      removeListener(listener) {
+        if (listener === void 0) return;
+        if (this.listeners.delete(listener) !== 0) return;
+        for (const span of this.spans) {
+          listener.removeSpan(span.id);
+        }
+      }
+    };
+  }
+});
+
+// node_modules/neuroglancer/lib/worker_rpc.js
+function registerRPC(key, handler) {
+  handlers.set(key, handler);
+}
+function registerPromiseRPC(key, handler) {
+  registerRPC(key, function(x) {
+    const id = x.id;
+    const abortController = new AbortController();
+    let progressListener;
+    if (x.progressListener === true) {
+      progressListener = new ProxyProgressListener(this, id);
+    }
+    const promise = handler.call(this, x, {
+      signal: abortController.signal,
+      progressListener
+    });
+    this.set(id, { promise, abortController });
+    promise.then(
+      ({ value, transfers }) => {
+        this.delete(id);
+        this.invoke(PROMISE_RESPONSE_ID, { id, value }, transfers);
+      },
+      (error) => {
+        this.delete(id);
+        this.invoke(PROMISE_RESPONSE_ID, {
+          id,
+          error
+        });
+      }
+    );
+  });
+}
+function initializeSharedObjectCounterpart(obj, rpc2, options = {}) {
+  if (rpc2 != null) {
+    obj.initializeSharedObject(rpc2, options.id);
+  }
+}
+function registerSharedObjectOwner(identifier) {
+  return (constructorFunction) => {
+    constructorFunction.prototype.RPC_TYPE_ID = identifier;
+  };
+}
+function registerSharedObject(identifier) {
+  return (constructorFunction) => {
+    if (identifier !== void 0) {
+      constructorFunction.prototype.RPC_TYPE_ID = identifier;
+    } else {
+      identifier = constructorFunction.prototype.RPC_TYPE_ID;
+      if (identifier === void 0) {
+        throw new Error("RPC_TYPE_ID should have already been defined");
+      }
+    }
+    sharedObjectConstructors.set(identifier, constructorFunction);
+  };
+}
+var IS_WORKER, DEBUG, DEBUG_MESSAGES, PROMISE_RESPONSE_ID, PROMISE_CANCEL_ID, PROMISE_PROGRESS_ADD_SPAN_ID, PROMISE_PROGRESS_REMOVE_SPAN_ID, READY_ID, handlers, ProxyProgressListener, INITIAL_RPC_ID, RPC, SharedObject, SharedObjectCounterpart, sharedObjectConstructors;
+var init_worker_rpc = __esm({
+  "node_modules/neuroglancer/lib/worker_rpc.js"() {
+    "use strict";
+    init_legacy_browser();
+    init_worker_landed();
+    init_worker_blocks();
+    init_abort();
+    init_disposable();
+    init_progress_listener();
+    IS_WORKER = !(typeof Window !== "undefined" && self instanceof Window);
+    DEBUG = false;
+    DEBUG_MESSAGES = false;
+    PROMISE_RESPONSE_ID = "rpc.promise.response";
+    PROMISE_CANCEL_ID = "rpc.promise.cancel";
+    PROMISE_PROGRESS_ADD_SPAN_ID = "rpc.promise.addProgressSpan";
+    PROMISE_PROGRESS_REMOVE_SPAN_ID = "rpc.promise.removeProgressSpan";
+    READY_ID = "rpc.ready";
+    handlers = /* @__PURE__ */ new Map();
+    ProxyProgressListener = class {
+      constructor(rpc2, id) {
+        this.rpc = rpc2;
+        this.id = id;
+      }
+      addSpan(span) {
+        this.rpc.invoke(PROMISE_PROGRESS_ADD_SPAN_ID, {
+          id: this.id,
+          span: {
+            id: span.id,
+            message: span.message,
+            startTime: span.startTime
+          }
+        });
+      }
+      removeSpan(spanId) {
+        this.rpc.invoke(PROMISE_PROGRESS_REMOVE_SPAN_ID, {
+          id: this.id,
+          spanId
+        });
+      }
+    };
+    registerRPC(PROMISE_CANCEL_ID, function(x) {
+      const id = x.id;
+      const request = this.get(id);
+      if (request !== void 0) {
+        const { abortController } = request;
+        abortController.abort();
+      }
+    });
+    registerRPC(PROMISE_RESPONSE_ID, function(x) {
+      const id = x.id;
+      const { resolve, reject } = this.get(id);
+      this.delete(id);
+      if (Object.prototype.hasOwnProperty.call(x, "value")) {
+        resolve(x.value);
+      } else {
+        reject(x.error);
+      }
+    });
+    registerRPC(PROMISE_PROGRESS_ADD_SPAN_ID, function(x) {
+      const id = x.id;
+      const { progressListener } = this.get(id);
+      new ProgressSpan(progressListener, x.span);
+    });
+    registerRPC(PROMISE_PROGRESS_REMOVE_SPAN_ID, function(x) {
+      const id = x.id;
+      const { progressListener } = this.get(id);
+      progressListener.removeSpan(x.spanId);
+    });
+    registerRPC(READY_ID, function(x) {
+      x;
+      this.onPeerReady();
+    });
+    INITIAL_RPC_ID = IS_WORKER ? -1 : 0;
+    RPC = class {
+      constructor(target2, waitUntilReady) {
+        this.target = target2;
+        if (waitUntilReady) {
+          this.queue = [];
+        }
+        target2.onmessage = (e) => {
+          const data = e.data;
+          if (DEBUG_MESSAGES) {
+            console.log("Received message", data);
+          }
+          const handler = handlers.get(data.functionName);
+          if (handler === void 0) {
+            throw new Error(`Missing RPC function: ${data.functionName}`);
+          }
+          handlers.get(data.functionName).call(this, data);
+        };
+      }
+      objects = /* @__PURE__ */ new Map();
+      nextId = INITIAL_RPC_ID;
+      queue;
+      sendReady() {
+        this.invoke(READY_ID, {});
+      }
+      onPeerReady() {
+        const { queue } = this;
+        if (queue === void 0) return;
+        this.queue = void 0;
+        for (const { data, transfers } of queue) {
+          this.target.postMessage(data, transfers);
+        }
+      }
+      get numObjects() {
+        return this.objects.size;
+      }
+      set(id, value) {
+        this.objects.set(id, value);
+      }
+      delete(id) {
+        this.objects.delete(id);
+      }
+      get(id) {
+        return this.objects.get(id);
+      }
+      getRef(x) {
+        const rpcId = x.id;
+        const obj = this.get(rpcId);
+        obj.referencedGeneration = x.gen;
+        obj.addRef();
+        return obj;
+      }
+      getOptionalRef(x) {
+        if (x === void 0) return void 0;
+        const rpcId = x.id;
+        const obj = this.get(rpcId);
+        obj.referencedGeneration = x.gen;
+        obj.addRef();
+        return obj;
+      }
+      invoke(name, x, transfers) {
+        x.functionName = name;
+        if (DEBUG_MESSAGES) {
+          console.trace("Sending message", x);
+        }
+        const { queue } = this;
+        if (queue !== void 0) {
+          queue.push({ data: x, transfers });
+          return;
+        }
+        this.target.postMessage(x, transfers);
+      }
+      promiseInvoke(name, x, options) {
+        let signal;
+        let progressListener;
+        let transfers;
+        if (options !== void 0) {
+          ({ signal, progressListener, transfers } = options);
+        }
+        if (signal == null ? void 0 : signal.aborted) {
+          return Promise.reject(signal.reason);
+        }
+        if (progressListener !== void 0) {
+          x.progressListener = true;
+        }
+        const id = x.id = this.newId();
+        this.invoke(name, x, transfers);
+        const { promise, resolve, reject } = signal === void 0 ? Promise.withResolvers() : promiseWithResolversAndAbortCallback(signal, () => {
+          this.invoke(PROMISE_CANCEL_ID, { id });
+        });
+        this.set(id, { resolve, reject, progressListener });
+        return promise;
+      }
+      newId() {
+        return IS_WORKER ? this.nextId-- : this.nextId++;
+      }
+    };
+    SharedObject = class extends RefCounted {
+      rpc = null;
+      rpcId = null;
+      isOwner;
+      unreferencedGeneration;
+      referencedGeneration;
+      initializeSharedObject(rpc2, rpcId = rpc2.newId()) {
+        this.rpc = rpc2;
+        this.rpcId = rpcId;
+        this.isOwner = false;
+        rpc2.set(rpcId, this);
+      }
+      initializeCounterpart(rpc2, options = {}) {
+        this.initializeSharedObject(rpc2);
+        this.unreferencedGeneration = 0;
+        this.referencedGeneration = 0;
+        this.isOwner = true;
+        options.id = this.rpcId;
+        options.type = this.RPC_TYPE_ID;
+        rpc2.invoke("SharedObject.new", options);
+      }
+      dispose() {
+        super.dispose();
+      }
+      /**
+       * Precondition: this.isOwner === true.
+       */
+      addCounterpartRef() {
+        return { id: this.rpcId, gen: ++this.referencedGeneration };
+      }
+      refCountReachedZero() {
+        if (this.isOwner === true) {
+          if (this.referencedGeneration === this.unreferencedGeneration) {
+            this.ownerDispose();
+          }
+        } else if (this.isOwner === false) {
+          this.rpc.invoke("SharedObject.refCountReachedZero", {
+            id: this.rpcId,
+            gen: this.referencedGeneration
+          });
+        } else {
+          super.refCountReachedZero();
+        }
+      }
+      /**
+       * Precondition: this.isOwner === true.
+       */
+      ownerDispose() {
+        if (DEBUG) {
+          console.log(`[${IS_WORKER}] #rpc object = ${this.rpc.numObjects}`);
+        }
+        const { rpc: rpc2, rpcId } = this;
+        super.refCountReachedZero();
+        rpc2.delete(rpcId);
+        rpc2.invoke("SharedObject.dispose", { id: rpcId });
+      }
+      /**
+       * Precondition: this.isOwner === true.
+       *
+       * This should be called when the counterpart's refCount is decremented and reaches zero.
+       */
+      counterpartRefCountReachedZero(generation) {
+        this.unreferencedGeneration = generation;
+        if (this.refCount === 0 && generation === this.referencedGeneration) {
+          this.ownerDispose();
+        }
+      }
+    };
+    SharedObjectCounterpart = class extends SharedObject {
+      constructor(rpc2, options = {}) {
+        super();
+        initializeSharedObjectCounterpart(this, rpc2, options);
+      }
+    };
+    registerRPC("SharedObject.dispose", function(x) {
+      const obj = this.get(x.id);
+      if (obj.refCount !== 0) {
+        throw new Error(
+          "Attempted to dispose object with non-zero reference count."
+        );
+      }
+      if (DEBUG) {
+        console.log(`[${IS_WORKER}] #rpc objects: ${this.numObjects}`);
+      }
+      obj.disposed();
+      this.delete(obj.rpcId);
+      obj.rpcId = null;
+      obj.rpc = null;
+    });
+    registerRPC("SharedObject.refCountReachedZero", function(x) {
+      const obj = this.get(x.id);
+      const generation = x.gen;
+      obj.counterpartRefCountReachedZero(generation);
+    });
+    sharedObjectConstructors = /* @__PURE__ */ new Map();
+    registerRPC("SharedObject.new", function(x) {
+      const rpc2 = this;
+      const typeName = x.type;
+      const constructorFunction = sharedObjectConstructors.get(typeName);
+      const obj = new constructorFunction(rpc2, x);
+      --obj.refCount;
+    });
+  }
+});
+
+// src/engine/worker_blocks.js
+function handOver() {
+  for (const chunk of asked) {
+    if (chunk.state !== ChunkState.SYSTEM_MEMORY_WORKER || chunk.requestedState !== ChunkState.SYSTEM_MEMORY) continue;
+    const queues = chunk.source.chunkManager.queueManager;
+    queues.moveChunkToFrontend(chunk);
+    queues.updateChunkState(chunk, ChunkState.SYSTEM_MEMORY);
+  }
+}
+function listen(chunkManager) {
+  if (chunkManager.mesospimBlocks) return;
+  chunkManager.mesospimBlocks = true;
+  chunkManager.recomputeChunkPriorities.add(() => {
+    asked = [];
+    for (const { source, rank, positions, priorities } of wanted) {
+      if (source.chunkManager !== chunkManager) continue;
+      for (let n = 0; n < priorities.length; ++n) {
+        const chunk = source.getChunk(positions.subarray(n * rank, (n + 1) * rank));
+        chunkManager.requestChunk(chunk, ChunkPriorityTier.VISIBLE, priorities[n], ChunkState.SYSTEM_MEMORY);
+        asked.push(chunk);
+      }
+    }
+    if (asked.length > 0) Promise.resolve().then(handOver);
+  });
+}
+var WANT_RPC_ID2, TAKE_RPC_ID, wanted, asked;
+var init_worker_blocks = __esm({
+  "src/engine/worker_blocks.js"() {
+    init_base();
+    init_worker_rpc();
+    WANT_RPC_ID2 = "mesospim.blocks.want";
+    TAKE_RPC_ID = "mesospim.blocks.take";
+    wanted = [];
+    asked = [];
+    registerRPC(WANT_RPC_ID2, function want(x) {
+      const chunkManager = this.get(x.manager);
+      if (chunkManager === void 0) return;
+      wanted = [];
+      for (const entry of x.sources ?? []) {
+        const source = this.get(entry.source);
+        if (source === void 0 || typeof source.getChunk !== "function") continue;
+        wanted.push({
+          source,
+          rank: entry.rank,
+          positions: Float32Array.from(entry.positions),
+          priorities: Float32Array.from(entry.priorities)
+        });
+      }
+      listen(chunkManager);
+      chunkManager.scheduleUpdateChunkPriorities();
+    });
+    registerRPC(TAKE_RPC_ID, function take(x) {
+      var _a;
+      const layer = this.get(x.layer);
+      if (layer === void 0) return;
+      layer.mesospimTaken = Boolean(x.taken);
+      (_a = layer.chunkManager) == null ? void 0 : _a.scheduleUpdateChunkPriorities();
+    });
+  }
+});
+
 // node_modules/neuroglancer/lib/chunk_manager/base.js
 function getChunkStateStatisticIndex(state, priorityTier) {
   return state * numChunkPriorityTiers + priorityTier;
@@ -192,6 +913,7 @@ var init_base = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     ChunkState = /* @__PURE__ */ ((ChunkState2) => {
       ChunkState2[ChunkState2["GPU_MEMORY"] = 0] = "GPU_MEMORY";
       ChunkState2[ChunkState2["SYSTEM_MEMORY"] = 1] = "SYSTEM_MEMORY";
@@ -247,6 +969,7 @@ var init_async_computation = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -257,6 +980,7 @@ var init_decode_blosc_request = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_async_computation();
     decodeBlosc = asyncComputation(
       "decodeBlosc"
@@ -338,6 +1062,7 @@ var init_request = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     numWorkers = 0;
     freeWorkers = [];
     pendingTasks = /* @__PURE__ */ new Map();
@@ -354,6 +1079,7 @@ var init_codec = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     CodecKind = /* @__PURE__ */ ((CodecKind2) => {
       CodecKind2[CodecKind2["arrayToArray"] = 0] = "arrayToArray";
       CodecKind2[CodecKind2["arrayToBytes"] = 1] = "arrayToBytes";
@@ -459,6 +1185,7 @@ var init_decode = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_codec();
     codecRegistry = {
       [CodecKind.arrayToArray]: /* @__PURE__ */ new Map(),
@@ -475,6 +1202,7 @@ var init_decode2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode_blosc_request();
     init_request();
     init_decode();
@@ -502,6 +1230,7 @@ var init_decode_zstd_request = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_async_computation();
     decodeZstd = asyncComputation(
       "decodeZstd"
@@ -515,6 +1244,7 @@ var init_decode3 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode_zstd_request();
     init_request();
     init_decode();
@@ -550,6 +1280,7 @@ var init_data_type = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     DataType = /* @__PURE__ */ ((DataType2) => {
       DataType2[DataType2["UINT8"] = 0] = "UINT8";
       DataType2[DataType2["INT8"] = 1] = "INT8";
@@ -709,6 +1440,7 @@ var init_endian = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Endianness = /* @__PURE__ */ ((Endianness2) => {
       Endianness2[Endianness2["LITTLE"] = 0] = "LITTLE";
       Endianness2[Endianness2["BIG"] = 1] = "BIG";
@@ -724,6 +1456,7 @@ var init_decode4 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode();
     init_codec();
     init_data_type();
@@ -762,6 +1495,7 @@ var init_decode5 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode();
     init_codec();
     checksumSize = 4;
@@ -788,6 +1522,7 @@ var init_freeGlobal = __esm({
   "node_modules/lodash-es/_freeGlobal.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     freeGlobal = typeof global == "object" && global && global.Object === Object && global;
     freeGlobal_default = freeGlobal;
   }
@@ -799,6 +1534,7 @@ var init_root = __esm({
   "node_modules/lodash-es/_root.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_freeGlobal();
     freeSelf = typeof self == "object" && self && self.Object === Object && self;
     root = freeGlobal_default || freeSelf || Function("return this")();
@@ -812,6 +1548,7 @@ var init_Symbol = __esm({
   "node_modules/lodash-es/_Symbol.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_root();
     Symbol2 = root_default.Symbol;
     Symbol_default = Symbol2;
@@ -841,6 +1578,7 @@ var init_getRawTag = __esm({
   "node_modules/lodash-es/_getRawTag.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_Symbol();
     objectProto = Object.prototype;
     hasOwnProperty = objectProto.hasOwnProperty;
@@ -859,6 +1597,7 @@ var init_objectToString = __esm({
   "node_modules/lodash-es/_objectToString.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     objectProto2 = Object.prototype;
     nativeObjectToString2 = objectProto2.toString;
     objectToString_default = objectToString;
@@ -877,6 +1616,7 @@ var init_baseGetTag = __esm({
   "node_modules/lodash-es/_baseGetTag.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_Symbol();
     init_getRawTag();
     init_objectToString();
@@ -896,6 +1636,7 @@ var init_isObjectLike = __esm({
   "node_modules/lodash-es/isObjectLike.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     isObjectLike_default = isObjectLike;
   }
 });
@@ -909,6 +1650,7 @@ var init_isSymbol = __esm({
   "node_modules/lodash-es/isSymbol.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_baseGetTag();
     init_isObjectLike();
     symbolTag = "[object Symbol]";
@@ -928,6 +1670,7 @@ var init_trimmedEndIndex = __esm({
   "node_modules/lodash-es/_trimmedEndIndex.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     reWhitespace = /\s/;
     trimmedEndIndex_default = trimmedEndIndex;
   }
@@ -942,6 +1685,7 @@ var init_baseTrim = __esm({
   "node_modules/lodash-es/_baseTrim.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_trimmedEndIndex();
     reTrimStart = /^\s+/;
     baseTrim_default = baseTrim;
@@ -958,6 +1702,7 @@ var init_isObject = __esm({
   "node_modules/lodash-es/isObject.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     isObject_default = isObject;
   }
 });
@@ -986,6 +1731,7 @@ var init_toNumber = __esm({
   "node_modules/lodash-es/toNumber.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_baseTrim();
     init_isObject();
     init_isSymbol();
@@ -1004,6 +1750,7 @@ var init_now = __esm({
   "node_modules/lodash-es/now.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_root();
     now = function() {
       return root_default.Date.now();
@@ -1099,6 +1846,7 @@ var init_debounce = __esm({
   "node_modules/lodash-es/debounce.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_isObject();
     init_now();
     init_toNumber();
@@ -1130,6 +1878,7 @@ var init_throttle = __esm({
   "node_modules/lodash-es/throttle.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_debounce();
     init_isObject();
     FUNC_ERROR_TEXT2 = "Expected a function";
@@ -1142,104 +1891,9 @@ var init_lodash = __esm({
   "node_modules/lodash-es/lodash.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_debounce();
     init_throttle();
-  }
-});
-
-// node_modules/neuroglancer/lib/util/disposable.js
-function invokeDisposer(disposer) {
-  if (typeof disposer === "object") {
-    disposer.dispose();
-  } else {
-    disposer();
-  }
-}
-function invokeDisposers(disposers) {
-  for (let i = disposers.length; i > 0; --i) {
-    invokeDisposer(disposers[i - 1]);
-  }
-}
-function registerEventListener(target2, type, listener, options) {
-  target2.addEventListener(type, listener, options);
-  return () => target2.removeEventListener(type, listener, options);
-}
-var DEBUG_REF_COUNTS, RefCounted, RefCountedValue;
-var init_disposable = __esm({
-  "node_modules/neuroglancer/lib/util/disposable.js"() {
-    "use strict";
-    init_legacy_browser();
-    init_worker_landed();
-    DEBUG_REF_COUNTS = false;
-    RefCounted = class {
-      refCount = 1;
-      wasDisposed;
-      disposers;
-      addRef() {
-        ++this.refCount;
-        return this;
-      }
-      disposedStacks;
-      dispose() {
-        if (DEBUG_REF_COUNTS) {
-          (this.disposedStacks = this.disposedStacks || []).push(new Error().stack);
-        }
-        if (--this.refCount !== 0) {
-          return;
-        }
-        this.refCountReachedZero();
-      }
-      [Symbol.dispose]() {
-        this.dispose();
-      }
-      refCountReachedZero() {
-        this.disposed();
-        const { disposers } = this;
-        if (disposers !== void 0) {
-          invokeDisposers(disposers);
-          this.disposers = void 0;
-        }
-        this.wasDisposed = true;
-      }
-      disposed() {
-      }
-      registerDisposer(f) {
-        const { disposers } = this;
-        if (disposers == null) {
-          this.disposers = [f];
-        } else {
-          disposers.push(f);
-        }
-        return f;
-      }
-      unregisterDisposer(f) {
-        const { disposers } = this;
-        if (disposers != null) {
-          const index = disposers.indexOf(f);
-          if (index !== -1) {
-            disposers.splice(index, 1);
-          }
-        }
-        return f;
-      }
-      registerEventListener(target2, type, listener, options) {
-        this.registerDisposer(
-          registerEventListener(target2, type, listener, options)
-        );
-      }
-      registerCancellable(cancellable) {
-        this.registerDisposer(() => {
-          cancellable.cancel();
-        });
-        return cancellable;
-      }
-    };
-    RefCountedValue = class extends RefCounted {
-      constructor(value) {
-        super();
-        this.value = value;
-      }
-    };
   }
 });
 
@@ -1304,104 +1958,7 @@ var init_linked_list = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
-  }
-});
-
-// node_modules/neuroglancer/lib/util/abort.js
-function scopedAbortCallback(signal, callback) {
-  if (signal === void 0) return void 0;
-  if (signal.aborted) {
-    callback(signal.reason);
-    return void 0;
-  }
-  function wrappedCallback() {
-    callback(this.reason);
-  }
-  signal.addEventListener("abort", wrappedCallback, { once: true });
-  return {
-    [Symbol.dispose]() {
-      signal.removeEventListener("abort", wrappedCallback);
-    }
-  };
-}
-function promiseWithResolversAndAbortCallback(signal, abortCallback) {
-  const { promise, resolve, reject } = Promise.withResolvers();
-  const cleanup = scopedAbortCallback(signal, abortCallback);
-  return {
-    promise,
-    resolve: (value) => {
-      cleanup == null ? void 0 : cleanup[Symbol.dispose]();
-      resolve(value);
-    },
-    reject: (reason) => {
-      cleanup == null ? void 0 : cleanup[Symbol.dispose]();
-      reject(reason);
-    }
-  };
-}
-function raceWithAbort(promise, signal) {
-  if (signal === void 0) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const cleanup = scopedAbortCallback(signal, (reason) => {
-      reject(reason);
-    });
-    promise.then(
-      (value) => {
-        cleanup == null ? void 0 : cleanup[Symbol.dispose]();
-        resolve(value);
-      },
-      (reason) => {
-        cleanup == null ? void 0 : cleanup[Symbol.dispose]();
-        reject(reason);
-      }
-    );
-  });
-}
-var SharedAbortController;
-var init_abort = __esm({
-  "node_modules/neuroglancer/lib/util/abort.js"() {
-    "use strict";
-    init_legacy_browser();
-    init_worker_landed();
-    SharedAbortController = class {
-      consumers = /* @__PURE__ */ new Map();
-      controller = new AbortController();
-      retainCount = 0;
-      get signal() {
-        return this.controller.signal;
-      }
-      addConsumer(signal) {
-        if (this.controller.signal.aborted) return void 0;
-        if (signal !== void 0) {
-          let wrappedCallback2 = function() {
-            self2.consumers.delete(wrappedCallback2);
-            if (--self2.retainCount === 0) {
-              self2.controller.abort();
-              self2[Symbol.dispose]();
-            }
-          };
-          var wrappedCallback = wrappedCallback2;
-          if (signal.aborted) return;
-          const self2 = this;
-          signal.addEventListener("abort", wrappedCallback2, { once: true });
-        }
-        ++this.retainCount;
-      }
-      [Symbol.dispose]() {
-        for (const [wrappedCallback, signal] of this.consumers) {
-          signal.removeEventListener("abort", wrappedCallback);
-        }
-        this.consumers.clear();
-        this.retainCount = 0;
-      }
-      // Marks this controller as started. Aborts if there are no consumers.
-      start() {
-        if (this.retainCount === 0) {
-          this.controller.abort();
-        }
-      }
-    };
+    init_worker_blocks();
   }
 });
 
@@ -1423,6 +1980,7 @@ var init_bigint = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     UINT64_MAX = 0xffffffffffffffffn;
   }
 });
@@ -1433,6 +1991,7 @@ var init_common = __esm({
   "node_modules/gl-matrix/esm/common.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     EPSILON = 1e-6;
     ARRAY_TYPE = typeof Float32Array !== "undefined" ? Float32Array : Array;
     RANDOM = Math.random;
@@ -1881,6 +2440,7 @@ var init_mat3 = __esm({
   "node_modules/gl-matrix/esm/mat3.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_common();
     mul = multiply;
     sub = subtract;
@@ -3087,6 +3647,7 @@ var init_mat4 = __esm({
   "node_modules/gl-matrix/esm/mat4.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_common();
     mul2 = multiply2;
     sub2 = subtract2;
@@ -3457,6 +4018,7 @@ var init_vec3 = __esm({
   "node_modules/gl-matrix/esm/vec3.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_common();
     sub3 = subtract3;
     mul3 = multiply3;
@@ -3805,6 +4367,7 @@ var init_vec4 = __esm({
   "node_modules/gl-matrix/esm/vec4.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_common();
     sub4 = subtract4;
     mul4 = multiply4;
@@ -4112,6 +4675,7 @@ var init_quat = __esm({
   "node_modules/gl-matrix/esm/quat.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_common();
     init_mat3();
     init_vec3();
@@ -4193,6 +4757,7 @@ var init_esm = __esm({
   "node_modules/gl-matrix/esm/index.js"() {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_mat3();
     init_mat4();
     init_quat();
@@ -4264,6 +4829,7 @@ var init_array = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -4447,6 +5013,7 @@ var init_geom = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_esm();
     init_array();
     init_esm();
@@ -4708,6 +5275,7 @@ var init_json = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_bigint();
     init_geom();
     SINGLE_QUOTE_STRING_PATTERN = /('(?:[^'\\]|(?:\\.))*')/;
@@ -4719,139 +5287,6 @@ var init_json = __esm({
       `${DOUBLE_QUOTE_STRING_PATTERN.source}|${SINGLE_QUOTE_STRING_PATTERN.source}`
     );
     DOUBLE_QUOTE_PATTERN = /^((?:[^"'\\]|(?:\\[^']))*)("|\\')/;
-  }
-});
-
-// node_modules/neuroglancer/lib/util/progress_listener.js
-function getId(span) {
-  return span.id;
-}
-var ProgressSpan, MultiSet, KeyedMultiSet, ProgressSpanSet, MultiConsumerProgressListener;
-var init_progress_listener = __esm({
-  "node_modules/neuroglancer/lib/util/progress_listener.js"() {
-    "use strict";
-    init_legacy_browser();
-    init_worker_landed();
-    ProgressSpan = class {
-      constructor(listener, options) {
-        this.listener = listener;
-        const { id = Math.random(), startTime = Date.now(), message } = options;
-        this.id = id;
-        this.startTime = startTime;
-        this.message = message;
-        listener.addSpan(this);
-      }
-      id;
-      startTime;
-      message;
-      [Symbol.dispose]() {
-        this.listener.removeSpan(this.id);
-      }
-    };
-    MultiSet = class {
-      items = /* @__PURE__ */ new Map();
-      add(item) {
-        const { items } = this;
-        const count = (items.get(item) ?? 0) + 1;
-        items.set(item, count);
-        return count;
-      }
-      delete(item) {
-        const { items } = this;
-        let count = items.get(item);
-        if (count > 1) {
-          count -= 1;
-          items.set(item, count);
-          return count;
-        }
-        items.delete(item);
-        return 0;
-      }
-      has(item) {
-        return this.items.has(item);
-      }
-      keys() {
-        return this.items.keys();
-      }
-      entries() {
-        return this.items.entries();
-      }
-      [Symbol.iterator]() {
-        return this.items.keys();
-      }
-    };
-    KeyedMultiSet = class {
-      constructor(getKey) {
-        this.getKey = getKey;
-      }
-      items = /* @__PURE__ */ new Map();
-      add(item) {
-        const { items } = this;
-        const key = this.getKey(item);
-        const obj = items.get(key);
-        if (obj === void 0) {
-          items.set(key, { value: item, count: 1 });
-          return 1;
-        } else {
-          return obj.count += 1;
-        }
-      }
-      delete(item) {
-        return this.deleteKey(this.getKey(item));
-      }
-      deleteKey(key) {
-        const { items } = this;
-        const obj = items.get(key);
-        if (obj !== void 0 && obj.count > 1) {
-          return obj.count -= 1;
-        }
-        items.delete(key);
-        return 0;
-      }
-      has(item) {
-        return this.items.has(this.getKey(item));
-      }
-      *[Symbol.iterator]() {
-        for (const obj of this.items.values()) {
-          yield obj.value;
-        }
-      }
-    };
-    ProgressSpanSet = class extends KeyedMultiSet {
-      constructor() {
-        super(getId);
-      }
-    };
-    MultiConsumerProgressListener = class {
-      spans = new ProgressSpanSet();
-      listeners = new MultiSet();
-      addSpan(span) {
-        if (this.spans.add(span) !== 1) return;
-        for (const listener of this.listeners) {
-          listener.addSpan(span);
-        }
-      }
-      removeSpan(spanId) {
-        if (this.spans.deleteKey(spanId) !== 0) return;
-        for (const listener of this.listeners) {
-          listener.removeSpan(spanId);
-        }
-      }
-      addListener(listener) {
-        if (listener === void 0) return;
-        if (this.listeners.add(listener) !== 1) return;
-        for (const span of this.spans) {
-          listener.addSpan(span);
-        }
-      }
-      removeListener(listener) {
-        if (listener === void 0) return;
-        if (this.listeners.delete(listener) !== 0) return;
-        for (const span of this.spans) {
-          listener.removeSpan(span.id);
-        }
-      }
-    };
   }
 });
 
@@ -4910,6 +5345,7 @@ var init_memoize = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_abort();
     init_disposable();
     init_json();
@@ -5083,6 +5519,7 @@ var init_pairing_heap = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -5093,6 +5530,7 @@ var init_signal = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Signal = class {
       handlers = /* @__PURE__ */ new Set();
       /**
@@ -5155,335 +5593,6 @@ var init_signal = __esm({
     };
     NullarySignal = class extends Signal {
     };
-  }
-});
-
-// node_modules/neuroglancer/lib/worker_rpc.js
-function registerRPC(key, handler) {
-  handlers.set(key, handler);
-}
-function registerPromiseRPC(key, handler) {
-  registerRPC(key, function(x) {
-    const id = x.id;
-    const abortController = new AbortController();
-    let progressListener;
-    if (x.progressListener === true) {
-      progressListener = new ProxyProgressListener(this, id);
-    }
-    const promise = handler.call(this, x, {
-      signal: abortController.signal,
-      progressListener
-    });
-    this.set(id, { promise, abortController });
-    promise.then(
-      ({ value, transfers }) => {
-        this.delete(id);
-        this.invoke(PROMISE_RESPONSE_ID, { id, value }, transfers);
-      },
-      (error) => {
-        this.delete(id);
-        this.invoke(PROMISE_RESPONSE_ID, {
-          id,
-          error
-        });
-      }
-    );
-  });
-}
-function initializeSharedObjectCounterpart(obj, rpc2, options = {}) {
-  if (rpc2 != null) {
-    obj.initializeSharedObject(rpc2, options.id);
-  }
-}
-function registerSharedObjectOwner(identifier) {
-  return (constructorFunction) => {
-    constructorFunction.prototype.RPC_TYPE_ID = identifier;
-  };
-}
-function registerSharedObject(identifier) {
-  return (constructorFunction) => {
-    if (identifier !== void 0) {
-      constructorFunction.prototype.RPC_TYPE_ID = identifier;
-    } else {
-      identifier = constructorFunction.prototype.RPC_TYPE_ID;
-      if (identifier === void 0) {
-        throw new Error("RPC_TYPE_ID should have already been defined");
-      }
-    }
-    sharedObjectConstructors.set(identifier, constructorFunction);
-  };
-}
-var IS_WORKER, DEBUG, DEBUG_MESSAGES, PROMISE_RESPONSE_ID, PROMISE_CANCEL_ID, PROMISE_PROGRESS_ADD_SPAN_ID, PROMISE_PROGRESS_REMOVE_SPAN_ID, READY_ID, handlers, ProxyProgressListener, INITIAL_RPC_ID, RPC, SharedObject, SharedObjectCounterpart, sharedObjectConstructors;
-var init_worker_rpc = __esm({
-  "node_modules/neuroglancer/lib/worker_rpc.js"() {
-    "use strict";
-    init_legacy_browser();
-    init_worker_landed();
-    init_abort();
-    init_disposable();
-    init_progress_listener();
-    IS_WORKER = !(typeof Window !== "undefined" && self instanceof Window);
-    DEBUG = false;
-    DEBUG_MESSAGES = false;
-    PROMISE_RESPONSE_ID = "rpc.promise.response";
-    PROMISE_CANCEL_ID = "rpc.promise.cancel";
-    PROMISE_PROGRESS_ADD_SPAN_ID = "rpc.promise.addProgressSpan";
-    PROMISE_PROGRESS_REMOVE_SPAN_ID = "rpc.promise.removeProgressSpan";
-    READY_ID = "rpc.ready";
-    handlers = /* @__PURE__ */ new Map();
-    ProxyProgressListener = class {
-      constructor(rpc2, id) {
-        this.rpc = rpc2;
-        this.id = id;
-      }
-      addSpan(span) {
-        this.rpc.invoke(PROMISE_PROGRESS_ADD_SPAN_ID, {
-          id: this.id,
-          span: {
-            id: span.id,
-            message: span.message,
-            startTime: span.startTime
-          }
-        });
-      }
-      removeSpan(spanId) {
-        this.rpc.invoke(PROMISE_PROGRESS_REMOVE_SPAN_ID, {
-          id: this.id,
-          spanId
-        });
-      }
-    };
-    registerRPC(PROMISE_CANCEL_ID, function(x) {
-      const id = x.id;
-      const request = this.get(id);
-      if (request !== void 0) {
-        const { abortController } = request;
-        abortController.abort();
-      }
-    });
-    registerRPC(PROMISE_RESPONSE_ID, function(x) {
-      const id = x.id;
-      const { resolve, reject } = this.get(id);
-      this.delete(id);
-      if (Object.prototype.hasOwnProperty.call(x, "value")) {
-        resolve(x.value);
-      } else {
-        reject(x.error);
-      }
-    });
-    registerRPC(PROMISE_PROGRESS_ADD_SPAN_ID, function(x) {
-      const id = x.id;
-      const { progressListener } = this.get(id);
-      new ProgressSpan(progressListener, x.span);
-    });
-    registerRPC(PROMISE_PROGRESS_REMOVE_SPAN_ID, function(x) {
-      const id = x.id;
-      const { progressListener } = this.get(id);
-      progressListener.removeSpan(x.spanId);
-    });
-    registerRPC(READY_ID, function(x) {
-      x;
-      this.onPeerReady();
-    });
-    INITIAL_RPC_ID = IS_WORKER ? -1 : 0;
-    RPC = class {
-      constructor(target2, waitUntilReady) {
-        this.target = target2;
-        if (waitUntilReady) {
-          this.queue = [];
-        }
-        target2.onmessage = (e) => {
-          const data = e.data;
-          if (DEBUG_MESSAGES) {
-            console.log("Received message", data);
-          }
-          const handler = handlers.get(data.functionName);
-          if (handler === void 0) {
-            throw new Error(`Missing RPC function: ${data.functionName}`);
-          }
-          handlers.get(data.functionName).call(this, data);
-        };
-      }
-      objects = /* @__PURE__ */ new Map();
-      nextId = INITIAL_RPC_ID;
-      queue;
-      sendReady() {
-        this.invoke(READY_ID, {});
-      }
-      onPeerReady() {
-        const { queue } = this;
-        if (queue === void 0) return;
-        this.queue = void 0;
-        for (const { data, transfers } of queue) {
-          this.target.postMessage(data, transfers);
-        }
-      }
-      get numObjects() {
-        return this.objects.size;
-      }
-      set(id, value) {
-        this.objects.set(id, value);
-      }
-      delete(id) {
-        this.objects.delete(id);
-      }
-      get(id) {
-        return this.objects.get(id);
-      }
-      getRef(x) {
-        const rpcId = x.id;
-        const obj = this.get(rpcId);
-        obj.referencedGeneration = x.gen;
-        obj.addRef();
-        return obj;
-      }
-      getOptionalRef(x) {
-        if (x === void 0) return void 0;
-        const rpcId = x.id;
-        const obj = this.get(rpcId);
-        obj.referencedGeneration = x.gen;
-        obj.addRef();
-        return obj;
-      }
-      invoke(name, x, transfers) {
-        x.functionName = name;
-        if (DEBUG_MESSAGES) {
-          console.trace("Sending message", x);
-        }
-        const { queue } = this;
-        if (queue !== void 0) {
-          queue.push({ data: x, transfers });
-          return;
-        }
-        this.target.postMessage(x, transfers);
-      }
-      promiseInvoke(name, x, options) {
-        let signal;
-        let progressListener;
-        let transfers;
-        if (options !== void 0) {
-          ({ signal, progressListener, transfers } = options);
-        }
-        if (signal == null ? void 0 : signal.aborted) {
-          return Promise.reject(signal.reason);
-        }
-        if (progressListener !== void 0) {
-          x.progressListener = true;
-        }
-        const id = x.id = this.newId();
-        this.invoke(name, x, transfers);
-        const { promise, resolve, reject } = signal === void 0 ? Promise.withResolvers() : promiseWithResolversAndAbortCallback(signal, () => {
-          this.invoke(PROMISE_CANCEL_ID, { id });
-        });
-        this.set(id, { resolve, reject, progressListener });
-        return promise;
-      }
-      newId() {
-        return IS_WORKER ? this.nextId-- : this.nextId++;
-      }
-    };
-    SharedObject = class extends RefCounted {
-      rpc = null;
-      rpcId = null;
-      isOwner;
-      unreferencedGeneration;
-      referencedGeneration;
-      initializeSharedObject(rpc2, rpcId = rpc2.newId()) {
-        this.rpc = rpc2;
-        this.rpcId = rpcId;
-        this.isOwner = false;
-        rpc2.set(rpcId, this);
-      }
-      initializeCounterpart(rpc2, options = {}) {
-        this.initializeSharedObject(rpc2);
-        this.unreferencedGeneration = 0;
-        this.referencedGeneration = 0;
-        this.isOwner = true;
-        options.id = this.rpcId;
-        options.type = this.RPC_TYPE_ID;
-        rpc2.invoke("SharedObject.new", options);
-      }
-      dispose() {
-        super.dispose();
-      }
-      /**
-       * Precondition: this.isOwner === true.
-       */
-      addCounterpartRef() {
-        return { id: this.rpcId, gen: ++this.referencedGeneration };
-      }
-      refCountReachedZero() {
-        if (this.isOwner === true) {
-          if (this.referencedGeneration === this.unreferencedGeneration) {
-            this.ownerDispose();
-          }
-        } else if (this.isOwner === false) {
-          this.rpc.invoke("SharedObject.refCountReachedZero", {
-            id: this.rpcId,
-            gen: this.referencedGeneration
-          });
-        } else {
-          super.refCountReachedZero();
-        }
-      }
-      /**
-       * Precondition: this.isOwner === true.
-       */
-      ownerDispose() {
-        if (DEBUG) {
-          console.log(`[${IS_WORKER}] #rpc object = ${this.rpc.numObjects}`);
-        }
-        const { rpc: rpc2, rpcId } = this;
-        super.refCountReachedZero();
-        rpc2.delete(rpcId);
-        rpc2.invoke("SharedObject.dispose", { id: rpcId });
-      }
-      /**
-       * Precondition: this.isOwner === true.
-       *
-       * This should be called when the counterpart's refCount is decremented and reaches zero.
-       */
-      counterpartRefCountReachedZero(generation) {
-        this.unreferencedGeneration = generation;
-        if (this.refCount === 0 && generation === this.referencedGeneration) {
-          this.ownerDispose();
-        }
-      }
-    };
-    SharedObjectCounterpart = class extends SharedObject {
-      constructor(rpc2, options = {}) {
-        super();
-        initializeSharedObjectCounterpart(this, rpc2, options);
-      }
-    };
-    registerRPC("SharedObject.dispose", function(x) {
-      const obj = this.get(x.id);
-      if (obj.refCount !== 0) {
-        throw new Error(
-          "Attempted to dispose object with non-zero reference count."
-        );
-      }
-      if (DEBUG) {
-        console.log(`[${IS_WORKER}] #rpc objects: ${this.numObjects}`);
-      }
-      obj.disposed();
-      this.delete(obj.rpcId);
-      obj.rpcId = null;
-      obj.rpc = null;
-    });
-    registerRPC("SharedObject.refCountReachedZero", function(x) {
-      const obj = this.get(x.id);
-      const generation = x.gen;
-      obj.counterpartRefCountReachedZero(generation);
-    });
-    sharedObjectConstructors = /* @__PURE__ */ new Map();
-    registerRPC("SharedObject.new", function(x) {
-      const rpc2 = this;
-      const typeName = x.type;
-      const constructorFunction = sharedObjectConstructors.get(typeName);
-      const obj = new constructorFunction(rpc2, x);
-      --obj.refCount;
-    });
   }
 });
 
@@ -5594,6 +5703,7 @@ var init_backend = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_lodash();
     init_base();
     init_disposable();
@@ -6615,6 +6725,7 @@ var init_base2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     VolumeChunkSourceParameters = class {
       url;
       metadata;
@@ -6651,6 +6762,7 @@ var init_gzip = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -6660,6 +6772,7 @@ var init_decode6 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode();
     init_codec();
     init_gzip();
@@ -6698,6 +6811,7 @@ var init_object_id = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     OBJECT_ID_SYMBOL = Symbol("objectId");
     nextObjectId = 0;
   }
@@ -6742,6 +6856,7 @@ var init_generic_file_source = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_backend();
     init_base();
     init_json();
@@ -6824,6 +6939,7 @@ var init_parse_util = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_json();
   }
 });
@@ -6950,6 +7066,7 @@ var init_resolve = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_codec();
     init_parse_util();
     init_json();
@@ -6964,6 +7081,7 @@ var init_metadata = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     ChunkKeyEncoding = /* @__PURE__ */ ((ChunkKeyEncoding22) => {
       ChunkKeyEncoding22[ChunkKeyEncoding22["DEFAULT"] = 0] = "DEFAULT";
       ChunkKeyEncoding22[ChunkKeyEncoding22["V2"] = 1] = "V2";
@@ -6986,6 +7104,7 @@ var init_numpy_dtype = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_data_type();
     init_endian();
     supportedDataTypes = /* @__PURE__ */ new Map();
@@ -7038,6 +7157,7 @@ var init_si_units = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_array();
     preferredSiPrefixes = [
       { prefix: "Y", exponent: 24, longPrefix: "yotta" },
@@ -7099,6 +7219,7 @@ var init_parse = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_resolve();
     init_metadata();
     init_parse_util();
@@ -7139,6 +7260,7 @@ var init_resolve2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_codec();
     init_resolve();
     init_parse();
@@ -7231,6 +7353,7 @@ var init_string = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -7308,6 +7431,7 @@ var init_kvstore = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_string();
     NotFoundError = class extends Error {
       constructor(handle, options) {
@@ -7373,6 +7497,7 @@ var init_file_handle = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_kvstore();
     FileByteRangeHandle = class {
       constructor(base, byteRange) {
@@ -7457,6 +7582,7 @@ var init_decode7 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_generic_file_source();
     init_decode();
     init_codec();
@@ -7548,6 +7674,7 @@ var init_decode8 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode();
     init_codec();
     registerCodec({
@@ -7587,6 +7714,7 @@ var init_credentials_provider = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_disposable();
     init_memoize();
     CredentialsProvider = class extends RefCounted {
@@ -7616,6 +7744,7 @@ var init_shared_common = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     CREDENTIALS_PROVIDER_RPC_ID = "CredentialsProvider";
     CREDENTIALS_PROVIDER_GET_RPC_ID = "CredentialsProvider.get";
     CREDENTIALS_MANAGER_RPC_ID = "CredentialsManager";
@@ -7640,6 +7769,7 @@ var init_shared_counterpart = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_credentials_provider();
     init_shared_common();
     init_worker_rpc();
@@ -7850,6 +7980,7 @@ var init_url = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     schemePattern = /^(?:([a-zA-Z][a-zA-Z0-9-+.]*):)?(.*)$/;
   }
 });
@@ -7901,6 +8032,7 @@ var init_auto_detect = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_kvstore();
     init_url();
     init_progress_listener();
@@ -7948,6 +8080,7 @@ var init_context = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_auto_detect();
     init_kvstore();
     init_url();
@@ -8042,6 +8175,7 @@ var init_register = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_auto_detect();
     KvStoreProviderRegistry = class {
       baseKvStoreProviders = [];
@@ -8083,6 +8217,7 @@ var init_shared_common2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     SHARED_KVSTORE_CONTEXT_RPC_ID = "SharedKvStoreContext";
     STAT_RPC_ID = "SharedKvStoreContext.stat";
     READ_RPC_ID = "SharedKvStoreContext.read";
@@ -8108,6 +8243,7 @@ var init_backend2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_shared_counterpart();
     init_context();
     init_register();
@@ -8152,6 +8288,7 @@ var init_encode_compressed_segmentation_request = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_async_computation();
     encodeCompressedSegmentationUint32 = asyncComputation("encodeCompressedSegmentationUint32");
     encodeCompressedSegmentationUint64 = asyncComputation("encodeCompressedSegmentationUint64");
@@ -8201,6 +8338,7 @@ var init_trackable_value = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_lodash();
     init_disposable();
     init_signal();
@@ -8325,6 +8463,7 @@ var init_matrix = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -8370,6 +8509,7 @@ var init_vector = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     kEmptyFloat32Vec = new Float32Array(0);
     kEmptyFloat64Vec = new Float64Array(0);
     kFloat64Vec3Of1 = Float64Array.of(1, 1, 1);
@@ -8475,6 +8615,7 @@ var init_coordinate_transform = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_trackable_value();
     init_array();
     init_geom();
@@ -8507,6 +8648,7 @@ var init_trackable = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_disposable();
     init_json();
     init_signal();
@@ -8519,6 +8661,7 @@ var init_trackable_enum = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_json();
     init_signal();
   }
@@ -8543,6 +8686,7 @@ var init_navigation_state = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_coordinate_transform();
     init_array();
     init_disposable();
@@ -8563,6 +8707,7 @@ var init_animation_frame_debounce = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -8572,6 +8717,7 @@ var init_framerate = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -8581,6 +8727,7 @@ var init_trackable_screenshot_mode = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_trackable_enum();
   }
 });
@@ -8591,6 +8738,7 @@ var init_context2 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_memoize();
   }
 });
@@ -8601,6 +8749,7 @@ var init_display_context = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_trackable_value();
     init_animation_frame_debounce();
     init_disposable();
@@ -8618,6 +8767,7 @@ var init_projection_parameters = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_display_context();
     init_array();
     init_geom();
@@ -8694,6 +8844,7 @@ var init_render_coordinate_transform = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_coordinate_transform();
     init_trackable_value();
     init_array();
@@ -8717,6 +8868,7 @@ var init_chunk_layout = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_geom();
     init_matrix();
     ChunkLayout = class _ChunkLayout {
@@ -8881,8 +9033,8 @@ function* filterVisibleSources(sliceView, renderLayer, sources) {
     const rule = sources[0].mesospim;
     if (rule !== void 0) {
       const finest = Math.min(smallestVoxelSize[0], smallestVoxelSize[1], smallestVoxelSize[2]);
-      const asked = pixelSize * renderScaleTarget;
-      if (rule.overview ? asked < finest : asked >= finest * rule.across * 1.02) return;
+      const asked2 = pixelSize * renderScaleTarget;
+      if (rule.overview ? asked2 < finest : asked2 >= finest * rule.across * 1.02) return;
     }
   }
   const canImproveOnVoxelSize = (voxelSize) => {
@@ -9144,6 +9296,7 @@ var init_base3 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_navigation_state();
     init_projection_parameters();
     init_render_coordinate_transform();
@@ -9271,6 +9424,7 @@ var init_postprocess = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_encode_compressed_segmentation_request();
     init_request();
     init_base3();
@@ -9284,6 +9438,7 @@ var init_render_layer_common = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     RENDERED_VIEW_ADD_LAYER_RPC_ID = "rendered_view.addLayer";
     RENDERED_VIEW_REMOVE_LAYER_RPC_ID = "rendered_view.removeLayer";
     PROJECTION_PARAMETERS_RPC_ID = "SharedProjectionParameters";
@@ -9298,6 +9453,7 @@ var init_render_layer_backend = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_backend();
     init_render_layer_common();
     init_disposable();
@@ -9380,6 +9536,7 @@ var init_erf = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
   }
 });
 
@@ -9390,6 +9547,7 @@ var init_velocity_estimation = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     VELOCITY_HALF_LIFE_MS = 50;
     MODEL_HALF_LIFE_MS = 1e3;
     VelocityEstimator = class {
@@ -9482,6 +9640,7 @@ var init_backend3 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_base();
   }
 });
@@ -9592,6 +9751,7 @@ var init_backend4 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_render_layer_backend();
     init_backend();
     init_base();
@@ -9955,6 +10115,7 @@ var init_backend5 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_backend4();
     init_vector();
     VolumeChunk = class extends SliceViewChunk {
@@ -10011,6 +10172,7 @@ var init_backend6 = __esm({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     init_decode2();
     init_decode3();
     init_decode4();
@@ -10147,7 +10309,7 @@ function hold(chunkManager) {
   if (chunkManager.mesospimWanted) return;
   chunkManager.mesospimWanted = true;
   chunkManager.recomputeChunkPriorities.add(() => {
-    for (const { source, positions } of wanted.values()) {
+    for (const { source, positions } of wanted2.values()) {
       if (source.chunkManager !== chunkManager) continue;
       for (const position3 of positions) {
         chunkManager.requestChunk(source.getChunk(position3), ChunkPriorityTier.VISIBLE, 0);
@@ -10155,7 +10317,7 @@ function hold(chunkManager) {
     }
   });
 }
-var LANDED_RPC_ID, WANT_RPC_ID, starting, stockDownload, wanted;
+var LANDED_RPC_ID, WANT_RPC_ID, starting, stockDownload, wanted2;
 var init_worker_landed = __esm({
   "src/engine/worker_landed.js"() {
     init_base();
@@ -10206,15 +10368,15 @@ var init_worker_landed = __esm({
       }
       if (any3) manager.scheduleUpdate();
     });
-    wanted = /* @__PURE__ */ new Map();
-    registerRPC(WANT_RPC_ID, function want(x) {
+    wanted2 = /* @__PURE__ */ new Map();
+    registerRPC(WANT_RPC_ID, function want2(x) {
       var _a;
       const source = this.get(x.source);
       if (source === void 0 || typeof source.getChunk !== "function") return;
       if ((_a = x.positions) == null ? void 0 : _a.length) {
-        wanted.set(x.source, { source, positions: x.positions.map((position3) => Float32Array.from(position3)) });
+        wanted2.set(x.source, { source, positions: x.positions.map((position3) => Float32Array.from(position3)) });
       } else {
-        wanted.delete(x.source);
+        wanted2.delete(x.source);
       }
       hold(source.chunkManager);
       source.chunkManager.scheduleUpdateChunkPriorities();
@@ -10228,6 +10390,7 @@ var require_global_this = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var check2 = function(it) {
       return it && it.Math === Math && it;
     };
@@ -10246,6 +10409,7 @@ var require_path = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     module.exports = globalThis2;
   }
@@ -10257,6 +10421,7 @@ var require_fails = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     module.exports = function(exec) {
       try {
         return !!exec();
@@ -10273,6 +10438,7 @@ var require_function_bind_native = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var fails = require_fails();
     module.exports = !fails(function() {
       var test = function() {
@@ -10288,6 +10454,7 @@ var require_function_uncurry_this = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var NATIVE_BIND = require_function_bind_native();
     var FunctionPrototype = Function.prototype;
     var call = FunctionPrototype.call;
@@ -10306,6 +10473,7 @@ var require_is_null_or_undefined = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     module.exports = function(it) {
       return it === null || it === void 0;
     };
@@ -10318,6 +10486,7 @@ var require_require_object_coercible = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var isNullOrUndefined = require_is_null_or_undefined();
     var $TypeError = TypeError;
     module.exports = function(it) {
@@ -10333,6 +10502,7 @@ var require_to_object = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var requireObjectCoercible = require_require_object_coercible();
     var $Object = Object;
     module.exports = function(argument) {
@@ -10347,6 +10517,7 @@ var require_has_own_property = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var uncurryThis = require_function_uncurry_this();
     var toObject = require_to_object();
     var hasOwnProperty2 = uncurryThis({}.hasOwnProperty);
@@ -10362,6 +10533,7 @@ var require_is_pure = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     module.exports = false;
   }
 });
@@ -10372,6 +10544,7 @@ var require_define_global_property = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var defineProperty = Object.defineProperty;
     module.exports = function(key, value) {
@@ -10391,6 +10564,7 @@ var require_shared_store = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var IS_PURE = require_is_pure();
     var globalThis2 = require_global_this();
     var defineGlobalProperty = require_define_global_property();
@@ -10412,6 +10586,7 @@ var require_shared = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var store = require_shared_store();
     var create6 = Object.create || Object;
     module.exports = function(key, value) {
@@ -10426,6 +10601,7 @@ var require_uid = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var uncurryThis = require_function_uncurry_this();
     var id = 0;
     var postfix = Math.random();
@@ -10442,6 +10618,7 @@ var require_environment_user_agent = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var navigator2 = globalThis2.navigator;
     var userAgent = navigator2 && navigator2.userAgent;
@@ -10455,6 +10632,7 @@ var require_environment_v8_version = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var userAgent = require_environment_user_agent();
     var process = globalThis2.process;
@@ -10484,6 +10662,7 @@ var require_symbol_constructor_detection = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var V8_VERSION = require_environment_v8_version();
     var fails = require_fails();
     var globalThis2 = require_global_this();
@@ -10502,6 +10681,7 @@ var require_use_symbol_as_uid = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var NATIVE_SYMBOL = require_symbol_constructor_detection();
     module.exports = NATIVE_SYMBOL && !Symbol.sham && typeof Symbol.iterator == "symbol";
   }
@@ -10513,6 +10693,7 @@ var require_well_known_symbol = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var shared = require_shared();
     var hasOwn = require_has_own_property();
@@ -10537,6 +10718,7 @@ var require_well_known_symbol_wrapped = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var wellKnownSymbol = require_well_known_symbol();
     exports.f = wellKnownSymbol;
   }
@@ -10548,6 +10730,7 @@ var require_descriptors = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var fails = require_fails();
     module.exports = !fails(function() {
       return Object.defineProperty({}, 1, { get: function() {
@@ -10563,6 +10746,7 @@ var require_is_callable = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var documentAll = typeof document == "object" && document.all;
     module.exports = typeof documentAll == "undefined" && documentAll !== void 0 ? function(argument) {
       return typeof argument == "function" || argument === documentAll;
@@ -10578,6 +10762,7 @@ var require_is_object = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var isCallable = require_is_callable();
     module.exports = function(it) {
       return typeof it == "object" ? it !== null : isCallable(it);
@@ -10591,6 +10776,7 @@ var require_document_create_element = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var isObject2 = require_is_object();
     var document2 = globalThis2.document;
@@ -10607,6 +10793,7 @@ var require_ie8_dom_define = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var DESCRIPTORS = require_descriptors();
     var fails = require_fails();
     var createElement = require_document_create_element();
@@ -10626,6 +10813,7 @@ var require_v8_prototype_define_bug = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var DESCRIPTORS = require_descriptors();
     var fails = require_fails();
     module.exports = DESCRIPTORS && fails(function() {
@@ -10644,6 +10832,7 @@ var require_an_object = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var isObject2 = require_is_object();
     var $String = String;
     var $TypeError = TypeError;
@@ -10660,6 +10849,7 @@ var require_function_call = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var NATIVE_BIND = require_function_bind_native();
     var call = Function.prototype.call;
     module.exports = NATIVE_BIND ? call.bind(call) : function() {
@@ -10674,6 +10864,7 @@ var require_get_built_in = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var isCallable = require_is_callable();
     var aFunction = function(argument) {
@@ -10691,6 +10882,7 @@ var require_object_is_prototype_of = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var uncurryThis = require_function_uncurry_this();
     module.exports = uncurryThis({}.isPrototypeOf);
   }
@@ -10702,6 +10894,7 @@ var require_is_symbol = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var getBuiltIn = require_get_built_in();
     var isCallable = require_is_callable();
     var isPrototypeOf = require_object_is_prototype_of();
@@ -10722,6 +10915,7 @@ var require_try_to_string = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var $String = String;
     module.exports = function(argument) {
       try {
@@ -10739,6 +10933,7 @@ var require_a_callable = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var isCallable = require_is_callable();
     var tryToString = require_try_to_string();
     var $TypeError = TypeError;
@@ -10755,6 +10950,7 @@ var require_get_method = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var aCallable = require_a_callable();
     var isNullOrUndefined = require_is_null_or_undefined();
     module.exports = function(V, P) {
@@ -10770,6 +10966,7 @@ var require_ordinary_to_primitive = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var call = require_function_call();
     var isCallable = require_is_callable();
     var isObject2 = require_is_object();
@@ -10790,6 +10987,7 @@ var require_to_primitive = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var call = require_function_call();
     var isObject2 = require_is_object();
     var isSymbol2 = require_is_symbol();
@@ -10820,6 +11018,7 @@ var require_to_property_key = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var toPrimitive = require_to_primitive();
     var isSymbol2 = require_is_symbol();
     module.exports = function(argument) {
@@ -10835,6 +11034,7 @@ var require_object_define_property = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var DESCRIPTORS = require_descriptors();
     var IE8_DOM_DEFINE = require_ie8_dom_define();
     var V8_PROTOTYPE_DEFINE_BUG = require_v8_prototype_define_bug();
@@ -10883,6 +11083,7 @@ var require_well_known_symbol_define = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var path = require_path();
     var hasOwn = require_has_own_property();
     var wrappedWellKnownSymbolModule = require_well_known_symbol_wrapped();
@@ -10902,6 +11103,7 @@ var require_object_property_is_enumerable = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var $propertyIsEnumerable = {}.propertyIsEnumerable;
     var getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
     var NASHORN_BUG = getOwnPropertyDescriptor && !$propertyIsEnumerable.call({ 1: 2 }, 1);
@@ -10918,6 +11120,7 @@ var require_create_property_descriptor = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     module.exports = function(bitmap, value) {
       return {
         enumerable: !(bitmap & 1),
@@ -10935,6 +11138,7 @@ var require_classof_raw = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var uncurryThis = require_function_uncurry_this();
     var toString = uncurryThis({}.toString);
     var stringSlice = uncurryThis("".slice);
@@ -10950,6 +11154,7 @@ var require_indexed_object = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var uncurryThis = require_function_uncurry_this();
     var fails = require_fails();
     var classof = require_classof_raw();
@@ -10969,6 +11174,7 @@ var require_to_indexed_object = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var IndexedObject = require_indexed_object();
     var requireObjectCoercible = require_require_object_coercible();
     module.exports = function(it) {
@@ -10983,6 +11189,7 @@ var require_object_get_own_property_descriptor = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var DESCRIPTORS = require_descriptors();
     var call = require_function_call();
     var propertyIsEnumerableModule = require_object_property_is_enumerable();
@@ -11010,6 +11217,7 @@ var require_es_symbol_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var defineWellKnownSymbol = require_well_known_symbol_define();
     var defineProperty = require_object_define_property().f;
@@ -11032,6 +11240,7 @@ var require_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     require_es_symbol_dispose();
     var WrappedWellKnownSymbolModule = require_well_known_symbol_wrapped();
     module.exports = WrappedWellKnownSymbolModule.f("dispose");
@@ -11044,6 +11253,7 @@ var require_dispose2 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var parent = require_dispose();
     module.exports = parent;
   }
@@ -11055,6 +11265,7 @@ var require_esnext_symbol_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     require_es_symbol_dispose();
   }
 });
@@ -11065,6 +11276,7 @@ var require_dispose3 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var parent = require_dispose2();
     require_esnext_symbol_dispose();
     module.exports = parent;
@@ -11077,6 +11289,7 @@ var require_es_symbol_async_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var globalThis2 = require_global_this();
     var defineWellKnownSymbol = require_well_known_symbol_define();
     var defineProperty = require_object_define_property().f;
@@ -11099,6 +11312,7 @@ var require_async_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     require_es_symbol_async_dispose();
     var WrappedWellKnownSymbolModule = require_well_known_symbol_wrapped();
     module.exports = WrappedWellKnownSymbolModule.f("asyncDispose");
@@ -11111,6 +11325,7 @@ var require_async_dispose2 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var parent = require_async_dispose();
     module.exports = parent;
   }
@@ -11122,6 +11337,7 @@ var require_esnext_symbol_async_dispose = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     require_es_symbol_async_dispose();
   }
 });
@@ -11132,6 +11348,7 @@ var require_async_dispose3 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var parent = require_async_dispose2();
     require_esnext_symbol_async_dispose();
     module.exports = parent;
@@ -11144,6 +11361,7 @@ var require_browser = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     exports.deflate = deflate;
     exports.deflateSync = deflateSync;
     exports.inflate = inflate;
@@ -13493,6 +13711,7 @@ var require_nifti_extension = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NIFTIEXTENSION = void 0;
     var NIFTIEXTENSION = class {
@@ -13533,6 +13752,7 @@ var require_utilities = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.Utils = void 0;
     var nifti_extension_1 = require_nifti_extension();
@@ -13671,6 +13891,7 @@ var require_nifti1 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NIFTI1 = void 0;
     var utilities_1 = require_utilities();
@@ -14443,6 +14664,7 @@ var require_nifti2 = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NIFTI2 = void 0;
     var nifti1_1 = require_nifti1();
@@ -14782,6 +15004,7 @@ var require_nifti = __commonJS({
     "use strict";
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var __createBinding = exports && exports.__createBinding || (Object.create ? (function(o, m, k, k22) {
       if (k22 === void 0) k22 = k;
       var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -14936,6 +15159,7 @@ var require_crc32c = __commonJS({
   "node_modules/crc-32/crc32c.js"(exports) {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var CRC32C;
     (function(factory) {
       if (typeof DO_NOT_EXPORT_CRC === "undefined") {
@@ -15036,6 +15260,7 @@ var require_crc32 = __commonJS({
   "node_modules/crc-32/crc32.js"(exports) {
     init_legacy_browser();
     init_worker_landed();
+    init_worker_blocks();
     var CRC32;
     (function(factory) {
       if (typeof DO_NOT_EXPORT_CRC === "undefined") {
@@ -15134,16 +15359,19 @@ var require_crc32 = __commonJS({
 // node_modules/neuroglancer/lib/chunk_worker.bundle.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/util/polyfills.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var import_dispose = __toESM(require_dispose3(), 1);
 var import_async_dispose = __toESM(require_async_dispose3(), 1);
 
 // node_modules/neuroglancer/lib/shared_watchable_value.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_trackable_value();
 init_worker_rpc();
 var __defProp8 = Object.defineProperty;
@@ -15233,10 +15461,12 @@ init_backend4();
 // node_modules/neuroglancer/lib/perspective_view/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/perspective_view/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var PERSPECTIVE_VIEW_RPC_ID = "perspective_view/PerspectiveView";
 
 // node_modules/neuroglancer/lib/perspective_view/backend.js
@@ -15272,6 +15502,7 @@ var PerspectiveViewRenderLayerBackend = class extends RenderLayerBackend {
 // node_modules/neuroglancer/lib/volume_rendering/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_base();
 init_navigation_state();
@@ -15283,6 +15514,7 @@ init_backend3();
 // node_modules/neuroglancer/lib/volume_rendering/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_base3();
 init_geom();
 var VOLUME_RENDERING_RENDER_LAYER_RPC_ID = "volume_rendering/VolumeRenderingRenderLayer";
@@ -15420,6 +15652,7 @@ var VolumeRenderingRenderLayerBackend = class extends withChunkManager(
     };
   }
   recomputeChunkPriorities() {
+    if (this.mesospimTaken) return;
     for (const attachment of this.attachments.values()) {
       const { view } = attachment;
       const visibility = view.visibility.value;
@@ -15504,10 +15737,12 @@ registerRPC(VOLUME_RENDERING_RENDER_LAYER_UPDATE_SOURCES_RPC_ID, function(x) {
 // node_modules/neuroglancer/lib/annotation/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/annotation/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_base3();
 init_geom();
 var ANNOTATION_METADATA_CHUNK_SOURCE_RPC_ID = "annotation.MetadataChunkSource";
@@ -15599,18 +15834,22 @@ init_render_layer_backend();
 // node_modules/neuroglancer/lib/segmentation_display_state/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/shared_disjoint_sets.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/util/disjoint_sets.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/segmentation_graph/segment_id.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VisibleSegmentEquivalencePolicy = /* @__PURE__ */ ((VisibleSegmentEquivalencePolicy2) => {
   VisibleSegmentEquivalencePolicy2[VisibleSegmentEquivalencePolicy2["MIN_REPRESENTATIVE"] = 0] = "MIN_REPRESENTATIVE";
   VisibleSegmentEquivalencePolicy2[VisibleSegmentEquivalencePolicy2["MAX_REPRESENTATIVE"] = 1] = "MAX_REPRESENTATIVE";
@@ -15965,14 +16204,17 @@ registerRPC(DELETE_SET_METHOD_ID, function(x) {
 // node_modules/neuroglancer/lib/uint64_map.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/gpu_hash/hash_table.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/gpu_hash/hash_function.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var k1 = 3432918353;
 var k2 = 461845907;
 function hashCombine(state, value) {
@@ -15993,6 +16235,7 @@ init_bigint();
 // node_modules/neuroglancer/lib/util/random.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function getRandomHexString(numBits = 128) {
   const numValues = Math.ceil(numBits / 32);
   const data = new Uint32Array(numValues);
@@ -16498,6 +16741,7 @@ registerRPC("Uint64Map.clear", function(x) {
 // node_modules/neuroglancer/lib/uint64_set.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_signal();
 init_worker_rpc();
 var __defProp13 = Object.defineProperty;
@@ -16643,6 +16887,7 @@ init_backend();
 // node_modules/neuroglancer/lib/segmentation_display_state/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VISIBLE_SEGMENTS_STATE_PROPERTIES = [
   "visibleSegments",
   "segmentEquivalences",
@@ -17164,24 +17409,29 @@ registerRPC(ANNOTATION_RENDER_LAYER_UPDATE_SEGMENTATION_RPC_ID, function(x) {
 // node_modules/neuroglancer/lib/datasource/enabled_backend_modules.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/datasource/boss/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_shared_counterpart();
 
 // node_modules/neuroglancer/lib/datasource/boss/api.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/credentials_provider/http_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/util/http_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var HttpError = class _HttpError extends Error {
   url;
   status;
@@ -17338,6 +17588,7 @@ async function fetchWithBossCredentials(credentialsProvider, input, init) {
 // node_modules/neuroglancer/lib/datasource/boss/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var BossSourceParameters = class {
   baseUrl;
   collection;
@@ -17364,12 +17615,14 @@ var MeshSourceParameters = class {
 // node_modules/neuroglancer/lib/mesh/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_base();
 
 // node_modules/neuroglancer/lib/mesh/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var MESH_LAYER_RPC_ID = "mesh/MeshLayer";
 var MULTISCALE_MESH_LAYER_RPC_ID = "mesh/MultiscaleMeshLayer";
 var FRAGMENT_SOURCE_RPC_ID = "mesh/FragmentSource";
@@ -17384,11 +17637,13 @@ var VertexPositionFormat = /* @__PURE__ */ ((VertexPositionFormat2) => {
 // node_modules/neuroglancer/lib/mesh/multiscale.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_geom();
 
 // node_modules/neuroglancer/lib/util/zorder.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function getOctreeChildIndex(x, y, z) {
   return x & 1 | y << 1 & 2 | z << 2 & 4;
 }
@@ -17570,6 +17825,7 @@ function getDesiredMultiscaleMeshChunks(manifest, modelViewProjection, clippingP
 // node_modules/neuroglancer/lib/mesh/triangle_strips.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var DEBUG_TIMING = false;
 function normalizeTriangleVertexOrder(indices) {
   let maxVertex = 0;
@@ -18412,6 +18668,7 @@ function computeOctreeChildOffsets(octree, childStart, childEnd, parentEnd) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/bossNpz.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_postprocess();
 init_base3();
 init_geom();
@@ -18420,6 +18677,7 @@ init_gzip();
 // node_modules/neuroglancer/lib/util/npy.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_data_type();
 init_endian();
 init_json();
@@ -18517,10 +18775,12 @@ async function decodeBossNpzChunk(chunk, signal, response) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/jpeg.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/async_computation/decode_jpeg_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var decodeJpeg = asyncComputation("decodeJpeg");
 
@@ -18647,20 +18907,24 @@ BossMeshSource = __decorateClass15([
 // node_modules/neuroglancer/lib/datasource/brainmaps/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/annotation/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_array();
 
 // node_modules/neuroglancer/lib/util/color.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_trackable_value();
 
 // node_modules/neuroglancer/lib/util/float32_to_string.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var tempArray = new Float32Array(1);
 function float32ToString(x) {
   tempArray[0] = x;
@@ -18681,6 +18945,7 @@ init_geom();
 // node_modules/neuroglancer/lib/util/hex.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function hexEncodeByte(x) {
   return ("0" + x.toString(16)).slice(-2);
 }
@@ -18785,12 +19050,14 @@ init_json();
 // node_modules/neuroglancer/lib/util/lerp.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_bigint();
 init_data_type();
 
 // node_modules/neuroglancer/lib/util/float.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_endian();
 var denormMin = 2 ** -1074;
 var float64Buf = new Float64Array(1);
@@ -19645,10 +19912,12 @@ init_shared_counterpart();
 // node_modules/neuroglancer/lib/datasource/brainmaps/api.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/credentials_provider/oauth2.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function applyCredentials(credentials, init) {
   if (!credentials.accessToken) return init;
   const headers = new Headers(init.headers);
@@ -19706,6 +19975,7 @@ function makeRequest(instance2, credentialsProvider, path, init = {}) {
 // node_modules/neuroglancer/lib/datasource/brainmaps/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VolumeChunkEncoding = /* @__PURE__ */ ((VolumeChunkEncoding22) => {
   VolumeChunkEncoding22[VolumeChunkEncoding22["RAW"] = 0] = "RAW";
   VolumeChunkEncoding22[VolumeChunkEncoding22["JPEG"] = 1] = "JPEG";
@@ -19759,12 +20029,14 @@ var AnnotationSpatialIndexSourceParameters = class {
 // node_modules/neuroglancer/lib/skeleton/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_base();
 
 // node_modules/neuroglancer/lib/skeleton/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var SKELETON_LAYER_RPC_ID = "skeleton/SkeletonLayer";
 
 // node_modules/neuroglancer/lib/skeleton/backend.js
@@ -19922,6 +20194,7 @@ function decodeSkeletonVertexPositionsAndIndices(chunk, data, endianness, vertex
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/compressed_segmentation.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 async function decodeCompressedSegmentationChunk(chunk, signal, response) {
   signal;
   chunk.data = new Uint32Array(response);
@@ -19930,6 +20203,7 @@ async function decodeCompressedSegmentationChunk(chunk, signal, response) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/raw.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_postprocess();
 init_data_type();
 init_endian();
@@ -20999,10 +21273,12 @@ BrainmapsAnnotationSource = __decorateClass17([
 // node_modules/neuroglancer/lib/datasource/deepzoom/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/async_computation/decode_png_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var decodePng = asyncComputation("decodePng");
 
@@ -21013,6 +21289,7 @@ init_backend();
 // node_modules/neuroglancer/lib/datasource/deepzoom/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var ImageTileEncoding = /* @__PURE__ */ ((ImageTileEncoding2) => {
   ImageTileEncoding2[ImageTileEncoding2["JPG"] = 0] = "JPG";
   ImageTileEncoding2[ImageTileEncoding2["JPEG"] = 1] = "JPEG";
@@ -21136,12 +21413,14 @@ DeepzoomImageTileSource = __decorateClass18([
 // node_modules/neuroglancer/lib/datasource/dvid/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_shared_counterpart();
 
 // node_modules/neuroglancer/lib/datasource/dvid/api.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var DVIDInstance = class {
   constructor(baseUrl, nodeKey) {
     this.baseUrl = baseUrl;
@@ -21203,6 +21482,7 @@ function fetchWithDVIDCredentials(credentialsProvider, input, init) {
 // node_modules/neuroglancer/lib/datasource/dvid/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VolumeChunkEncoding2 = /* @__PURE__ */ ((VolumeChunkEncoding22) => {
   VolumeChunkEncoding22[VolumeChunkEncoding22["JPEG"] = 0] = "JPEG";
   VolumeChunkEncoding22[VolumeChunkEncoding22["RAW"] = 1] = "RAW";
@@ -21232,6 +21512,7 @@ var MeshSourceParameters3 = class extends DVIDSourceParameters {
 // node_modules/neuroglancer/lib/skeleton/decode_swc_skeleton.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function decodeSwcSkeletonChunk(chunk, swcStr) {
   const swcObjects = parseSwc(swcStr);
   if (swcObjects.length < 1) {
@@ -21451,6 +21732,7 @@ DVIDVolumeChunkSource = __decorateClass19([
 // node_modules/neuroglancer/lib/datasource/graphene/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_lodash();
 init_backend();
 init_base();
@@ -21458,14 +21740,17 @@ init_base();
 // node_modules/neuroglancer/lib/datasource/graphene/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/http/common.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/http/read.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_file_handle();
 init_kvstore();
 function getRangeHeader(request) {
@@ -21777,11 +22062,13 @@ function getHttpSource(kvStoreContext, url) {
 // node_modules/neuroglancer/lib/datasource/precomputed/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 
 // node_modules/neuroglancer/lib/datasource/precomputed/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VolumeChunkEncoding3 = /* @__PURE__ */ ((VolumeChunkEncoding22) => {
   VolumeChunkEncoding22[VolumeChunkEncoding22["RAW"] = 0] = "RAW";
   VolumeChunkEncoding22[VolumeChunkEncoding22["JPEG"] = 1] = "JPEG";
@@ -21839,12 +22126,14 @@ var AnnotationSourceParameters2 = class {
 // node_modules/neuroglancer/lib/datasource/precomputed/sharded.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_generic_file_source();
 init_file_handle();
 
 // node_modules/neuroglancer/lib/kvstore/gzip/file_handle.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_gzip();
 var EXPECTED_HEADER_OVERHEAD = 100;
 var GzipFileHandle = class {
@@ -21949,6 +22238,7 @@ init_endian();
 // node_modules/neuroglancer/lib/util/hash.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function murmurHash3_x86_128Mix(h) {
   h ^= h >>> 16;
   h = Math.imul(h, 2246822507);
@@ -22193,6 +22483,7 @@ init_kvstore();
 // node_modules/neuroglancer/lib/mesh/draco/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var decodeResult = void 0;
 var numPartitions = 0;
 var wasmModule;
@@ -22292,6 +22583,7 @@ async function decodeDraco(buffer) {
 // node_modules/neuroglancer/lib/skeleton/decode_precomputed_skeleton.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_data_type();
 init_endian();
 function decodeSkeletonChunk2(chunk, response, vertexAttributes) {
@@ -22336,10 +22628,12 @@ function decodeSkeletonChunk2(chunk, response, vertexAttributes) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/compresso.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/async_computation/decode_compresso_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var decodeCompresso = asyncComputation(
   "decodeCompresso"
@@ -22360,10 +22654,12 @@ async function decodeCompressoChunk(chunk, signal, response) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/jxl.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/async_computation/decode_jxl_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var decodeJxl = asyncComputation("decodeJxl");
 
@@ -22388,6 +22684,7 @@ async function decodeJxlChunk(chunk, signal, response) {
 // node_modules/neuroglancer/lib/sliceview/backend_chunk_decoders/png.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_request();
 init_data_type();
 async function decodePngChunk(chunk, signal, response) {
@@ -23651,6 +23948,7 @@ registerRPC(GRAPHENE_MESH_NEW_SEGMENT_RPC_ID, function(x) {
 // node_modules/neuroglancer/lib/datasource/n5/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_decode_blosc_request();
 init_decode_zstd_request();
 init_request();
@@ -23659,6 +23957,7 @@ init_backend();
 // node_modules/neuroglancer/lib/datasource/n5/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var VolumeChunkEncoding4 = /* @__PURE__ */ ((VolumeChunkEncoding22) => {
   VolumeChunkEncoding22[VolumeChunkEncoding22["RAW"] = 0] = "RAW";
   VolumeChunkEncoding22[VolumeChunkEncoding22["ZLIB"] = 1] = "ZLIB";
@@ -23789,6 +24088,7 @@ PrecomputedVolumeChunkSource2 = __decorateClass22([
 // node_modules/neuroglancer/lib/datasource/nifti/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var import_nifti_reader_js = __toESM(require_nifti(), 1);
 init_backend();
 init_generic_file_source();
@@ -23796,6 +24096,7 @@ init_generic_file_source();
 // node_modules/neuroglancer/lib/datasource/nifti/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var GET_NIFTI_VOLUME_INFO_RPC_ID = "nifti/getNiftiVolumeInfo";
 var VolumeSourceParameters2 = class {
   url;
@@ -23809,6 +24110,7 @@ init_backend5();
 // node_modules/neuroglancer/lib/sliceview/volume/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_base3();
 init_data_type();
 init_geom();
@@ -24073,10 +24375,12 @@ NiftiVolumeChunkSource = __decorateClass23([
 // node_modules/neuroglancer/lib/datasource/obj/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/async_computation/obj_mesh_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var parseOBJFromArrayBuffer = asyncComputation("parseOBJFromArrayBuffer");
 
@@ -24087,12 +24391,14 @@ init_generic_file_source();
 // node_modules/neuroglancer/lib/single_mesh/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend();
 init_backend2();
 
 // node_modules/neuroglancer/lib/single_mesh/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var SINGLE_MESH_LAYER_RPC_ID = "single_mesh/SingleMeshLayer";
 var GET_SINGLE_MESH_INFO_RPC_ID = "single_mesh/getSingleMeshInfo";
 var SINGLE_MESH_CHUNK_KEY = "";
@@ -24283,17 +24589,20 @@ registerSingleMeshFactory("obj", {
 // node_modules/neuroglancer/lib/util/false.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var false_default = false;
 
 // node_modules/neuroglancer/lib/datasource/render/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_request();
 init_backend();
 
 // node_modules/neuroglancer/lib/datasource/render/base.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var RenderBaseSourceParameters = class {
   baseUrl;
   owner;
@@ -24439,11 +24748,13 @@ TileChunkSource = __decorateClass25([
 // node_modules/neuroglancer/lib/datasource/vtk/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_request();
 
 // node_modules/neuroglancer/lib/async_computation/vtk_mesh_request.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_async_computation();
 var parseVTKFromArrayBuffer = asyncComputation("parseVTKFromArrayBuffer");
 
@@ -24496,14 +24807,17 @@ init_backend6();
 // node_modules/neuroglancer/lib/kvstore/enabled_backend_modules.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/byte_range/register.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/byte_range/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_file_handle();
 function parseKey(key) {
   const m = key.match(/^([0-9]+)-([0-9]+)$/);
@@ -24571,10 +24885,12 @@ frontendBackendIsomorphicKvStoreProviderRegistry.registerKvStoreAdapterProvider(
 // node_modules/neuroglancer/lib/kvstore/gcs/register.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/gcs/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 init_json();
 init_progress_listener();
@@ -24719,10 +25035,12 @@ frontendBackendIsomorphicKvStoreProviderRegistry.registerBaseKvStoreProvider(
 // node_modules/neuroglancer/lib/kvstore/gzip/register.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/gzip/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_gzip();
 var GzipKvStore = class {
   constructor(base, scheme, format) {
@@ -24805,15 +25123,18 @@ registerAutoDetect(
 // node_modules/neuroglancer/lib/kvstore/http/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 
 // node_modules/neuroglancer/lib/kvstore/http/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/proxy.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_shared_common2();
 init_url();
 init_worker_rpc();
@@ -24934,15 +25255,18 @@ registerProviders(backendOnlyKvStoreProviderRegistry, HttpKvStore);
 // node_modules/neuroglancer/lib/kvstore/icechunk/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 
 // node_modules/neuroglancer/lib/kvstore/icechunk/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/icechunk/list.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_kvstore();
 init_array();
 init_string();
@@ -24997,15 +25321,18 @@ function getListResponseFromSnapshot(snapshot, prefix) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/metadata_cache.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_generic_file_source();
 
 // node_modules/neuroglancer/lib/kvstore/icechunk/manifest.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/valibot/dist/index.mjs
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var store$4;
 var DEFAULT_CONFIG = {
   lang: void 0,
@@ -25751,18 +26078,22 @@ function pipe(...pipe$1) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/decode_utils.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/msgpackr/index.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/msgpackr/pack.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/msgpackr/unpack.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var decoder;
 try {
   decoder = new TextDecoder();
@@ -27907,6 +28238,7 @@ var RESERVE_START_SPACE = 2048;
 // node_modules/msgpackr/iterators.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/icechunk/decode_utils.js
 init_decode_zstd_request();
@@ -27915,6 +28247,7 @@ init_request();
 // node_modules/neuroglancer/lib/kvstore/icechunk/crockford_base32.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function crockfordBase32Encode(input) {
   const numBytes = input.length;
@@ -28140,6 +28473,7 @@ function getManifestUrl(baseUrl, id) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/ref.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_json();
 function decodeRef(obj) {
   verifyObject(obj);
@@ -28166,6 +28500,7 @@ function isBranchRef(name) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/snapshot.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 init_array();
 init_string();
@@ -28584,6 +28919,7 @@ function resolveRefSpec(sharedKvStoreContext, url, refSpec, options) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/read.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_file_handle();
 init_url();
 function resolveIcechunkPath(snapshot, path) {
@@ -28723,6 +29059,7 @@ async function read3(sharedKvStoreContext, baseUrl, snapshot, path, options) {
 // node_modules/neuroglancer/lib/kvstore/icechunk/url.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 var BRANCH_PREFIX = "branch.";
 var TAG_PREFIX = "tag.";
@@ -28843,6 +29180,7 @@ var IcechunkKvStore = class {
 // node_modules/neuroglancer/lib/kvstore/icechunk/complete_url.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_kvstore();
 init_url();
 async function completeIcechunkUrl(_sharedKvStoreContext, options) {
@@ -28933,11 +29271,13 @@ backendOnlyKvStoreProviderRegistry.registerKvStoreAdapterProvider(
 // node_modules/neuroglancer/lib/kvstore/middleauth/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 
 // node_modules/neuroglancer/lib/kvstore/middleauth/common.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 var SCHEME_PREFIX = "middleauth+";
 function getMiddleAuthCredentialsProvider(credentialsManager, url) {
@@ -28989,6 +29329,7 @@ registerProviders2(backendOnlyKvStoreProviderRegistry, HttpKvStore);
 // node_modules/neuroglancer/lib/kvstore/ngauth/register.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_register();
 function getNgauthCredentialsProvider(credentialsManager, authServer, bucket) {
   return false_default ? credentialsManager.getCredentialsProvider("gcs", { bucket }) : credentialsManager.getCredentialsProvider("ngauth_gcs", {
@@ -29035,24 +29376,29 @@ for (const scheme of ["http", "https"]) {
 // node_modules/neuroglancer/lib/kvstore/ocdbt/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/list.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_kvstore();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/btree.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/decode_utils.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var import_crc32c = __toESM(require_crc32c(), 1);
 init_decode_zstd_request();
 init_request();
@@ -29060,6 +29406,7 @@ init_request();
 // node_modules/neuroglancer/lib/util/leb128.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function decodeLeb128(array2, offset) {
   let result = 0;
   let shift = 0;
@@ -29269,10 +29616,12 @@ function readStructOfArrays(members, validate) {
 // node_modules/neuroglancer/lib/kvstore/ocdbt/indirect_data_reference.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/key.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var EMPTY_KEY = new Uint8Array(0);
 function compareArraysLexicographically(a, b) {
   const minLength = Math.min(a.length, b.length);
@@ -29719,15 +30068,18 @@ function findBtreeInteriorEntry(entries, key) {
 // node_modules/neuroglancer/lib/kvstore/ocdbt/metadata_cache.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_generic_file_source();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/manifest.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/version_tree.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_array();
 init_bigint();
 var MAX_VERSION_TREE_ARITY_LOG2 = 16;
@@ -30607,6 +30959,7 @@ async function listSubtree(nodeReference, height, inclusiveMinKey, subtreeCommon
 // node_modules/neuroglancer/lib/kvstore/ocdbt/read.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_file_handle();
 init_kvstore();
 var DEBUG4 = false;
@@ -30685,11 +31038,13 @@ async function readFromLeafNodeEntry(sharedKvStoreContext, entry, options) {
 // node_modules/neuroglancer/lib/kvstore/ocdbt/read_version.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_generic_file_source();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/version_specifier.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 function formatVersion(version) {
   if (version === void 0) return "HEAD";
   if ("generationNumber" in version) {
@@ -31011,6 +31366,7 @@ var findVersionUpperBoundImpl = findVersionImpl({
 // node_modules/neuroglancer/lib/kvstore/ocdbt/url.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 function getOcdbtUrl(options, key) {
   const { version, baseUrl } = options;
@@ -31106,10 +31462,12 @@ var OcdbtKvStore = class {
 // node_modules/neuroglancer/lib/kvstore/ocdbt/complete_url.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/ocdbt/list_versions.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_bigint();
 var DEBUG5 = false;
 async function listVersions(sharedKvStoreContext, manifest, options) {
@@ -31338,19 +31696,23 @@ backendOnlyKvStoreProviderRegistry.registerKvStoreAdapterProvider(
 // node_modules/neuroglancer/lib/kvstore/s3/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 
 // node_modules/neuroglancer/lib/kvstore/s3/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/s3/common.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 
 // node_modules/neuroglancer/lib/kvstore/s3/list.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_url();
 var EXPECTED_XML_NAMESPACE_URIS = [
   "http://doc.s3.amazonaws.com/2006-03-01/",
@@ -31674,6 +32036,7 @@ registerProviders3(backendOnlyKvStoreProviderRegistry, S3KvStore);
 // node_modules/neuroglancer/lib/kvstore/zip/register_backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_backend2();
 init_kvstore();
 init_url();
@@ -31681,6 +32044,7 @@ init_url();
 // node_modules/neuroglancer/lib/kvstore/zip/backend.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_generic_file_source();
 init_file_handle();
 init_kvstore();
@@ -31689,6 +32053,7 @@ init_url();
 // node_modules/neuroglancer/lib/kvstore/zip/metadata.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 var import_crc_32 = __toESM(require_crc32(), 1);
 var EOCDR_WITHOUT_COMMENT_SIZE = 22;
 var MAX_COMMENT_SIZE = 65535;
@@ -32391,6 +32756,7 @@ backendOnlyKvStoreProviderRegistry.registerKvStoreAdapterProvider(zipProvider);
 // node_modules/neuroglancer/lib/worker_rpc_context.js
 init_legacy_browser();
 init_worker_landed();
+init_worker_blocks();
 init_worker_rpc();
 var rpc = new RPC(
   self,

@@ -27,6 +27,7 @@ import { WatchableVisibilityPriority } from "neuroglancer/unstable/visibility_pr
 import { SidePanel } from "neuroglancer/unstable/ui/side_panel.js";
 import { TrackableSidePanelLocation } from "neuroglancer/unstable/ui/side_panel_location.js";
 import { frameBounds, framing, layoutOf, setLayout, volumeDrawing } from "./camera.js";
+import { blocks } from "./engine/blocks.js";
 import { stateWords, tileMapper, tileOutlines, watchPicture } from "./tilemap.js";
 import { about, onLayersChanged, timePoints } from "./layers.js";
 import { atRest, onAutoChanged, onRest } from "./contrast.js";
@@ -667,6 +668,9 @@ function drawFinely(viewer) {
     drawing = 0;
     if (layoutOf(viewer) !== "3d") return;
     const pixels = moving ? Math.max(DETAIL_PIXELS[detail] * WHILE_MOVING, MOVING_PIXELS) : DETAIL_PIXELS[detail];
+    // The drawing from blocks takes the same setting, and applies it to each part
+    // of the specimen by its own distance from the eye.
+    blocks.setDetail(pixels);
     const wanted = volumeDrawing(viewer, pixels);
     if (wanted === null) return;
     const box = viewer.perspectiveNavigationState.depthRange;

@@ -1,7 +1,7 @@
 /**
  * What the build does to the pinned neuroglancer 2.41.2, as one Vite plugin.
  *
- * Five things, all done while the page is built and never by editing the
+ * Six things, all done while the page is built and never by editing the
  * installed engine in `node_modules`: what is installed stays exactly as npm
  * put it there, so building twice, or on another machine after `npm ci`,
  * makes the same page.
@@ -52,6 +52,24 @@
  *      tiles of a channel too. Where two tiles overlap, the join shows the
  *      brighter of the two, as in the flat view, and no longer their sum.
  *
+ * 6. A door for the block drawing of the 3D view (src/engine/blocks.js). That
+ *    drawing is an experiment and is off unless the viewer is started with
+ *    `block_drawing=True`; while it is off these edits change nothing. With it
+ *    on, the page keeps a fixed store of small blocks of voxels and draws each
+ *    tile from the blocks that suit the view, fine nearby and coarse far away.
+ *    Four small edits let it in:
+ *
+ *    - Each tile's 3D drawing first asks the block drawing whether it draws
+ *      this tile. If it does, the engine's own drawing of that tile is passed
+ *      over; if not, the engine draws the tile as it always did.
+ *    - The question "is this tile's picture complete?" is answered by the block
+ *      drawing for the tiles it draws.
+ *    - The tile's drawing keeps the settings its colour rule is built from, so
+ *      the block drawing can build the same colour rule for itself.
+ *    - In the worker, a tile that the block drawing has taken over no longer
+ *      asks for chunks on the engine's behalf. The block drawing asks for the
+ *      chunks it needs itself, so nothing is fetched twice.
+ *
  * The edits apply wherever a module is compiled, the page or a worker.
  *
  * Every edit is anchored on the stock text, and the build stops with a message
@@ -67,6 +85,8 @@ const lib = join(here, "..", "node_modules", "neuroglancer", "lib");
 const shims = join(here, "..", "src", "legacy_browser.js");
 // Added to the chunk worker only: reading again just the chunks that landed.
 const landed = join(here, "..", "src", "engine", "worker_landed.js");
+// Added to the chunk worker only: fetching the chunks the 3D view's blocks are cut from.
+const blocks = join(here, "..", "src", "engine", "worker_blocks.js");
 
 const WORKERS = ["chunk_worker.bundle.js", "async_computation.bundle.js"];
 
@@ -665,6 +685,70 @@ ${anchor}`,
     );
 `,
   },
+  // -- The 3D view's own drawing, from blocks ------------------------------------
+  //
+  // The page can draw a tile in 3D in its own way: near parts from fine copies
+  // of the image and far parts from coarse ones, out of one store of small
+  // blocks on the graphics card (src/engine/blocks.js). The engine's drawing is
+  // left as it is. The four edits below only let the page step in: the engine
+  // asks, for each tile, whether the page has drawn it, and draws it itself when
+  // the answer is no.
+  {
+    // 1. The page builds its drawing program from the same settings as the
+    //    engine's (which projection is on). They are kept where it can read them.
+    module: "volume_rendering/volume_render_layer.js",
+    anchor: `    this.shaderGetter = parameterizedContextDependentShaderGetter(
+      this,
+      this.gl,
+      {
+        memoizeKey: "VolumeRenderingRenderLayer",`,
+    replacement: (anchor) => `    this.mesospimExtraParameters = extraParameters;\n${anchor}`,
+  },
+  {
+    // 2. Before the engine draws a tile in 3D, it asks the page.
+    module: "volume_rendering/volume_render_layer.js",
+    anchor: `  draw(renderContext, attachment) {
+    if (!renderContext.emitColor) return;
+    const allSources = attachment.state.sources.value;`,
+    replacement: (anchor) =>
+      anchor.replace(
+        "  draw(renderContext, attachment) {\n",
+        `  draw(renderContext, attachment) {
+    if (globalThis.mesospimBlocks !== void 0 && globalThis.mesospimBlocks.draw(this, renderContext, attachment)) return;
+`,
+      ),
+  },
+  {
+    // 3. ...and whether a tile's picture is complete is the page's to say for
+    //    the tiles it draws.
+    module: "volume_rendering/volume_render_layer.js",
+    anchor: `  isReady(renderContext, attachment) {
+    const allSources = attachment.state.sources.value;`,
+    replacement: (anchor) =>
+      anchor.replace(
+        "  isReady(renderContext, attachment) {\n",
+        `  isReady(renderContext, attachment) {
+    if (globalThis.mesospimBlocks !== void 0) {
+      const ready = globalThis.mesospimBlocks.isReady(this);
+      if (ready !== void 0) return ready;
+    }
+`,
+      ),
+  },
+  {
+    // 4. In the background worker, a tile the page draws from blocks is not
+    //    also loaded in the engine's own way (src/engine/worker_blocks.js).
+    module: "volume_rendering/backend.js",
+    anchor: `  recomputeChunkPriorities() {
+    for (const attachment of this.attachments.values()) {`,
+    replacement: (anchor) =>
+      anchor.replace(
+        "  recomputeChunkPriorities() {\n",
+        `  recomputeChunkPriorities() {
+    if (this.mesospimTaken) return;
+`,
+      ),
+  },
   {
     // The chunk worker is the one compiled here, at the page's root.
     module: "data_management_context.js",
@@ -700,7 +784,7 @@ async function compileWorker(name, applied) {
     conditions: ["default"],
     legalComments: "none",
     target: "chrome83",
-    inject: name === "chunk_worker.bundle.js" ? [shims, landed] : [shims],
+    inject: name === "chunk_worker.bundle.js" ? [shims, landed, blocks] : [shims],
     plugins: [
       {
         name: "neuroglancer-edits",

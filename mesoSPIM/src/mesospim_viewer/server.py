@@ -207,6 +207,15 @@ class Stores:
             else:
                 self._guards[key] = held_back
 
+    def whole(self, key: str) -> Path | None:
+        """The folder or file of the store registered under ``key``, if the page may read
+        all of it now. A store that is held back in part, because it is still being
+        written, gives None: what is read from it as a whole would be half a picture."""
+        with self._lock:
+            root = self._roots.get(key.partition(".")[0])
+            guard = self._guards.get(key.partition(".")[0])
+        return root if guard is None else None
+
     def resolve(self, key: str, relative: str) -> Path | None:
         """The file ``relative`` of the store registered under ``key``.
 
@@ -465,6 +474,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_bytes(roomy, head=head)
                 return
             self._send_file(target, head=head, cache="no-cache")
+            return
+        if route.startswith("/coarse/"):
+            # One small block of a whole tile, for the 3D view (coarse.py). ``at`` is the
+            # place along each of the store's axes; only time and channel are read from it.
+            from .coarse import coarse_block
+
+            root = self.server.stores.whole(route[len("/coarse/") :].strip("/"))
+            query = parse_qs(parts.query)
+            try:
+                at = [int(part) for part in query.get("at", [""])[0].split(",") if part != ""]
+            except ValueError:
+                at = None
+            body = None
+            if root is not None and at is not None:
+                body = coarse_block(root, at, fresh=query.get("fresh", ["0"])[0] == "1")
+            if body is None:
+                self._send_empty(HTTPStatus.NOT_FOUND)
+            else:
+                self._send_bytes(body, head=head)
             return
         if route.startswith("/overview/"):
             # A small picture of a whole acquisition, put together in memory (overview.py).

@@ -83,6 +83,8 @@ class Viewer:
         layout: str = "xy",
         gpu_memory_mb: float | str | None = None,
         system_memory_mb: float | str | None = None,
+        block_drawing: bool = False,
+        block_memory_mb: float | None = None,
     ) -> None:
         """``gpu_memory_mb`` and ``system_memory_mb`` say how much image data the page may
         keep at hand, in megabytes: on the graphics card (what is being drawn) and in the
@@ -92,7 +94,14 @@ class Viewer:
 
         Either may also be ``"auto"``: the viewer then looks at what this computer has and
         takes a modest share of it (see ``memory.py``), or keeps the page's own limit when
-        it cannot tell."""
+        it cannot tell.
+
+        ``block_drawing`` switches on the 3D view's newer way of drawing, which is still
+        being tried out. It draws the parts of the specimen near the eye from fine copies
+        of the image and the parts far away from coarse ones, where the page otherwise
+        draws a whole tile from one copy. ``block_memory_mb`` says how much of the
+        graphics card's memory that drawing may fill with image data (1024 MB when left
+        out). This comes on top of ``gpu_memory_mb``, which the 2D view goes on using."""
         if ui not in UI:
             raise ValueError(f"ui must be one of {UI}")
         memory: dict = {}
@@ -136,6 +145,10 @@ class Viewer:
         self._ui = {"transparent": transparent, "chrome": ui}
         if memory:
             self._ui["memory"] = memory
+        if block_memory_mb is not None and not block_memory_mb > 0:
+            raise ValueError(f"block_memory_mb must be a positive number of megabytes, not {block_memory_mb!r}")
+        if block_drawing:
+            self._ui["blocks"] = {"on": True, **({"megabytes": float(block_memory_mb)} if block_memory_mb else {})}
         self._lock = threading.RLock()
         self._stopped = False
         self._server: ViewServer | None = None

@@ -50,6 +50,7 @@ import {
   watchOperator,
 } from "./camera.js";
 import { autoStep, isAuto, operatorMoved, setAuto, watchContrast } from "./contrast.js";
+import { blocks } from "./engine/blocks.js";
 import { landed, landedAnywhere } from "./engine/landed.js";
 import { applyLayers, timePoints, watchRetiring } from "./layers.js";
 import { overviewRules, watchOverviews } from "./overview.js";
@@ -87,6 +88,10 @@ function readUi(first) {
   const params = new URLSearchParams(window.location.search);
   const ui = { chrome: "full", transparent: false, ...(first?.ui ?? {}) };
   if (params.get("ui")) ui.chrome = params.get("ui");
+  // The 3D view's drawing from blocks (engine/blocks.js) is switched on by Python,
+  // or for a try-out by adding "?blocks=1" to the page's address.
+  if (params.has("blocks")) ui.blocks = { ...(ui.blocks ?? {}), on: params.get("blocks") !== "0" };
+  if (params.get("blocksMb")) ui.blocks = { ...(ui.blocks ?? {}), megabytes: Number(params.get("blocksMb")) };
   if (params.has("transparent")) ui.transparent = params.get("transparent") !== "0";
   return ui;
 }
@@ -116,6 +121,8 @@ function buildViewer(ui) {
     viewer.showAxisLines.value = false;
   }
   tune(viewer, native, ui);
+  if (ui.blocks?.megabytes > 0) blocks.setMemory(ui.blocks.megabytes);
+  blocks.setEnabled(Boolean(ui.blocks?.on));
   window.viewer = viewer;
   return viewer;
 }
@@ -372,7 +379,10 @@ async function follow(viewer, first) {
       // A page that fell behind the log of events reads again whatever it found missing.
       if (answer.resync) landedAnywhere(viewer);
       for (const event of answer.events ?? []) {
-        if (event.type === "landed") landed(viewer, event.store, event.files);
+        if (event.type === "landed") {
+          landed(viewer, event.store, event.files);
+          blocks.landed(event.store);
+        }
       }
       held.sequence = answer.sequence ?? held.sequence;
       const count = answer.follow?.count ?? 0;
@@ -444,6 +454,7 @@ async function main() {
   });
   // For the tests, and for a look from the browser's console.
   window.mesospim = {
+    blocks,
     overviewRules,
     timePoints,
     framing,
