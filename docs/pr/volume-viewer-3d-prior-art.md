@@ -411,8 +411,9 @@ need its block store changed from 8 to 16 bits, which doubles its memory and tou
 its drawing code.
 
 Neither has been seen with mesoSPIM data. The first look of the plan therefore still shows you
-both, and you may find that 8 bits look better than expected. Vitessce's code is also the natural starting point for
-the plan's fallback, our own block store in WebGL 2, which would then not start from nothing.
+both, and you may find that 8 bits look better than expected. Vitessce's code is also the
+natural starting point for the plan's fallback, our own block store in WebGL 2, which would then
+not start from nothing.
 
 The survey adds these further points, which are worked into the plan:
 

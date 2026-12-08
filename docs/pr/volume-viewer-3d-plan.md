@@ -139,7 +139,7 @@ change in how the 3D picture is made.
 9. **One window and one set of controls.** The 3D panel looks and behaves like a part of the
    Volume Viewer, whoever draws it.
 10. **There is always a 3D view.** Where WebGPU is not available, the engine's own 3D drawing
-   is shown, as today.
+    is shown, as today.
 
 And what this plan does not try to do:
 
