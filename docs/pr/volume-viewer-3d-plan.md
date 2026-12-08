@@ -8,6 +8,23 @@ BigVolumeViewer does. Section 4 is new and says what that asks for; the steps, t
 risks and the questions were extended to match. Later the same day four of the questions were
 answered; the answers are in section 10, "What is decided".
 
+Changed again on 2026-12-08, after a critical review
+([`volume-viewer-3d-plan-review.md`](volume-viewer-3d-plan-review.md)). The review found the
+plan too sure of itself in four places. Its eight proposed changes were accepted and are worked
+in here:
+
+- two things now come before anything is built: a look at real data with your answer to "what
+  bothers you most", and a measurement on the microscope computer (section 7);
+- a quick trial comes before the cells are built (section 7);
+- way A is described at its real size (section 6);
+- the gate after stage 1 has numbers, and the ceiling for chunks has two values (section 7);
+- "Blend" gets its own correction, and the rule says which side of a voxel it means
+  (section 7);
+- opening a large dataset, the flat view at one terabyte and runs of many time points moved to
+  a plan of their own,
+  [`volume-viewer-large-datasets-plan.md`](volume-viewer-large-datasets-plan.md);
+- the source of BigVolumeViewer was read, so section 5 no longer rests on memory.
+
 A few words that are used throughout:
 
 - **The engine** is Neuroglancer, the program that draws the picture inside the Volume Viewer
@@ -36,6 +53,20 @@ this has two consequences that you see:
   finest copy for everything in sight and runs out of memory.
 - **The view feels "weird"**, because how sharp the picture is depends on settings about the
   box that is drawn and the number of steps, not simply on how close you are.
+
+**This is a reading, not yet an observation.** It comes from the engine's code and from the
+remark that the 3D view is the weak part. Nobody has yet sat down with a real dataset and said
+what exactly feels wrong. A 3D view can also feel strange for reasons that have nothing to do
+with detail, and two such reasons are in the viewer today:
+
+- Everything nearer to the eye than a tenth of the distance to the point the view turns about
+  is cut away. When you move into a specimen, the front disappears.
+- The view always turns about one point. If that point is not where you are looking, the
+  specimen swings away when you turn it.
+
+This plan does nothing about either. That is why section 7 now begins with a look at real data,
+before anything is built. If the look shows that these two are the trouble, the plan is aimed
+at the wrong thing and is rewritten.
 
 ## 2. What the 3D view does today
 
@@ -78,10 +109,10 @@ change in how the copy is chosen.
 
 1. **Detail by distance.** Each part of the specimen is drawn from the copy that suits how
    large it appears on the screen. Close is sharp, far is coarse, and nobody has to set it.
-2. **It works with a dataset of about one terabyte**, in the flat view and in 3D, as
-   BigVolumeViewer does. For this the viewer has to stay within the memory it is given, on the
-   graphics card and in the computer. When there is not enough room, the picture becomes
-   coarser; it never stalls and the window never goes blank.
+2. **The 3D view works with a dataset of about one terabyte**, as BigVolumeViewer does. For
+   this the viewer has to stay within the memory it is given, on the graphics card and in the
+   computer. When there is not enough room, the picture becomes coarser; it never stalls and
+   the window never goes blank.
 3. **Never a hole.** While a fine chunk loads, the coarser one is shown in its place.
 4. **It stays smooth while you turn the specimen**, as it does now.
 5. **Everything else keeps working**: several tiles, several channels, contrast and colour,
@@ -91,6 +122,11 @@ change in how the copy is chosen.
 And what this plan does not try to do:
 
 - Stitching tiles, or anything about the flat view.
+- Opening a large dataset quickly, the flat view at one terabyte, and stepping through many
+  time points. These matter just as much, but they are not about 3D drawing. They have a short
+  plan of their own, [`volume-viewer-large-datasets-plan.md`](volume-viewer-large-datasets-plan.md).
+- The cut at the front and the point the view turns about (section 1), unless the first look
+  of section 7 shows that they are the real trouble.
 - Surfaces, shading or lighting effects.
 - A second viewer beside the first. One window, one set of controls.
 
@@ -132,16 +168,23 @@ somewhere between one and two pixels per voxel for one channel.
    far away. The cells of stage 1 do this. The engine's own way of going through one copy does
    it too.
 2. **Two ceilings, not one.** Memory is one. The number of chunks drawn in a frame is the
-   other, because the engine does a fixed amount of work for each. At 4 GB that can be a
-   thousand chunks or more for a channel. When either ceiling is reached the view becomes
-   coarser, and the 3D card says so.
+   other, because the engine does a fixed amount of work for each. The writer saves its smaller
+   copies in chunks of 64 x 64 x 64 voxels, half a megabyte each, so the count is high. By the
+   table above, a view that reaches over four doublings of distance draws roughly 900 to 1,600
+   chunks for one channel at 2 pixels per voxel, and several thousand at 1 pixel per voxel.
+   Each further channel adds the same again. Whether the microscope computer can draw that
+   many in a frame is not known, and it decides whether stage 1 can work at this size. Section
+   7 measures it before stage 1 is started. The ceiling for chunks gets two values: a low one
+   while the view is moving and a higher one when it stands still, because the viewer already
+   draws more coarsely during a move and sharpens afterwards. When either ceiling is reached
+   the view becomes coarser, and the 3D card says so.
 3. **Many tiles at a middle distance.** Far out, the overview stands in for all tiles. Close
    up, few tiles are in view. In between, dozens of tiles are in view at once, each a source of
-   its own. This is where a large acquisition is most likely to be slow, in the flat view too,
-   and it has to be measured.
+   its own. This is where a large acquisition is most likely to be slow. For the 3D view it is
+   measured in step 0; for the flat view it is in the plan for large datasets.
 4. **Opening must not cost minutes.** A terabyte is hundreds of tiles and, without shards,
-   more than a hundred thousand files. The viewer already avoids listing old acquisitions file
-   by file; this needs to be measured at this size, on the drive where such data really lies.
+   more than a hundred thousand files. This is not about 3D drawing, and it has moved to the
+   plan for large datasets.
 5. **The chunks have to be small enough.** Detail by distance can only load whole chunks. A
    note in `main.js` records a dataset with chunks of 240 MB; with such chunks no viewer can
    load "just the part in front". The promise of one terabyte is for data saved as the
@@ -150,35 +193,64 @@ somewhere between one and two pixels per voxel for one channel.
 6. **A dataset to test with.** A terabyte cannot be kept in the test suite. The viewer's server
    can already hand out stores that exist only in memory, so a pretend dataset of one terabyte
    can be made that produces each chunk when it is asked for and costs no disk. The page tests
-   then count what is loaded and drawn at full size. One real dataset on the microscope
-   computer is still needed at the end.
+   then count what is loaded and drawn at full size. The pretend dataset is good for counting
+   and for nothing else. Its chunks come from the viewer's own Python server, so loading times
+   measured on it say nothing about a real disk. Its smaller copies must also really be
+   averages of its full image, as the writer's are, or pictures made from it would mislead.
+   One real dataset on the microscope computer is needed as well, and early.
 
 **What it does to the choice between A and B.** It does not change the order. It does make
 stage 2 more likely. Stage 1 draws chunk by chunk, so its cost grows with the number of chunks
 in view, and at this size that number is large. BigVolumeViewer draws in one pass, whose cost
-does not depend on the number of blocks. Everything stage 1 builds is needed for stage 2 as
-well: the cells, loading coarse copies first, the two ceilings, and the test dataset. Only the
-drawing would be replaced.
+does not depend on the number of blocks.
+
+Part of what stage 1 builds is needed for stage 2 as well: the cells, loading coarse copies
+first, the two ceilings, and the test dataset. The changes to the engine's drawing, which are
+most of stage 1's work, would be replaced. So if stage 2 turns out to be needed, a good part of
+stage 1 was a detour. That is the reason for the gate before stage 1 in section 7: it is cheap,
+and it tells us beforehand whether the detour is likely.
 
 ## 5. How others do it
 
-**BigVolumeViewer** (Fiji, by Tobias Pietzsch) is the model. As far as I remember its source,
-it works like this, and this should be read again before anything is built on it:
+**BigVolumeViewer** (Fiji, by Tobias Pietzsch) is the model. Its source was read for this plan
+on 2026-12-08, at commit `ea965b8`. It works like this:
 
-- It cuts every copy of the image into small blocks.
-- For each block in view it works out which copy the screen needs, from how large a voxel of the
-  block appears on the screen. That is the detail by distance.
+- It cuts every copy of the image into small blocks, 32 voxels along each side unless it is
+  set otherwise.
+- For each block in view it works out which copy the screen needs. It compares the width of
+  one pixel of the screen at the block's distance with the size of a voxel in each copy, and
+  takes the copy that comes closest. A voxel is measured by its largest side as seen from the
+  eye. That is the detail by distance.
 - It keeps one large texture on the graphics card as a **cache**: a store of the blocks that
-  are needed now, with the least needed ones thrown out when it is full.
+  are needed now, with the least needed ones thrown out when it is full. The cache is 300 MB
+  unless it is set otherwise.
 - It keeps a small **lookup table** that says, for every region of the specimen, which block in
-  the cache to read. If the wanted block is not there yet, the table points at a coarser one.
+  the cache to read and from which copy that block is. If the wanted block is not there yet,
+  the table points at the next coarser one that is, and the picture is drawn again until
+  everything has arrived.
 - It draws the whole picture in one pass: one walk along every line of sight, looking up the
-  right block at every step.
+  right block at every step. The steps grow longer with distance, so that a step is always
+  about as long as one pixel of the screen is wide there.
+- It keeps the number of pixels small. The picture is made at 512 x 512 pixels unless it is set
+  otherwise, and it can draw only a part of those pixels in a frame and fill in the rest from
+  their neighbours. I read the settings for this, not the rule by which it decides.
+
+Two things in it matter for us.
+
+- **It has only the "Max" projection.** Its drawing keeps the brightest value along each line
+  of sight and nothing else. A "Blend" drawn in one pass would be ours to design.
+- **It does not smooth the change from one copy to the next.** Where a fine block meets a
+  coarse one, the picture simply changes. The step in brightness that section 9 worries about
+  therefore exists there as well, and looking at our own data in BigVolumeViewer will show how
+  much it disturbs.
 
 **On the web**, a search found two things worth knowing about. Neither was tried by us.
 
 - **Kiln**, an open viewer that streams OME-Zarr into a cache on the graphics card in the same
-  spirit. It needs WebGPU, a newer way for a web page to use the graphics card.
+  spirit. It needs WebGPU, a newer way for a web page to use the graphics card. An ordinary
+  modern browser has it, so an hour with Kiln on one of our datasets is part of the first look
+  in section 7. It would also tell us something about the later wish to look at data away from
+  the microscope computer.
 - **Residency Octree**, a research system from 2023 for many channels, also on WebGPU.
 
 **Why none of them can be dropped into our window.** The Volume Viewer window shows its page in
@@ -194,29 +266,47 @@ only less convenient.
 |---|---|---|---|
 | **What it is** | The engine keeps drawing chunk by chunk, but each region of the specimen gets its own copy, chosen by distance. | A new drawing routine of the BigVolumeViewer kind (cache, lookup table, one pass) that takes its chunks from the engine. | A second page or program with its own loading, its own cache and its own drawing. |
 | **What it reuses** | Everything: loading, decoding, memory limits, tiles, channels, contrast, time, the live run, the panel, the tests. | Loading, decoding, the panel and the window. | Nothing but the files on disk. |
-| **What must be written** | A new rule for choosing copies, used by the page and by its background worker alike, and small changes to how a chunk is drawn. | The cache, the lookup table, the drawing, and how tiles, channels, contrast and the pointer work with them. | All of B, and also reading zarr in the old browser, the live run, files that land during a run, and the memory limits. |
-| **How large** | Small. The build already makes about thirty edits of this kind to the engine. | Large: a new renderer. | Largest, and the data would be held twice. |
+| **What must be written** | A new rule for choosing copies, used by the page and by its background worker alike, and changes in four more places of the engine's drawing, listed below the table. | The cache, the lookup table, the drawing, and how tiles, channels, contrast and the pointer work with them. | All of B, and also reading zarr in the old browser, the live run, files that land during a run, and the memory limits. |
+| **How large** | Medium: probably several weeks with the tests. The build already makes about thirty edits to the engine, but most of them are smaller than these. | Large: a new renderer. | Largest, and the data would be held twice. |
 | **What it gives** | Detail by distance, memory under control, no holes. | The same, and a picture drawn in one pass, which opens the door to hiding what lies behind bright structures and to skipping empty space. | The same as B. |
-| **Main risk** | The cost of drawing grows with the number of chunks in view. The rule keeps that number bounded, but it has to be measured. | Deep changes inside the engine, which have to be carried along whenever the engine is updated. | Two viewers to keep in step. |
+| **Main risk** | The cost of drawing grows with the number of chunks in view, and at one terabyte that number is in the thousands. It has to be measured before this way is built. | Deep changes inside the engine, which have to be carried along whenever the engine is updated. | Two viewers to keep in step. |
 
-**The recommendation is A first, and B only if A is measured and found wanting.**
+**What way A changes in the engine.** Five places, found by reading the drawing code again:
+
+1. The rule that chooses what to draw, which the page and its background worker share.
+2. The loop that draws the chunks. It must set the box a chunk is cut to, and the length of a
+   step, anew for every chunk. Today both are set once for a whole tile.
+3. The small program on the graphics card that walks along each line of sight. Today it takes
+   the same steps for every chunk in view; it must learn to take larger steps in coarse
+   regions, and "Blend" must correct its brightness for the length of the step.
+4. The second pass that finds the value under the pointer, and the pass that makes the
+   histogram for Auto contrast. Both go over the drawn chunks again.
+5. The order in which the background worker loads, so that the coarse copy comes first and is
+   kept.
+
+Each of these also has to work in the old browser of the mesoSPIM window.
+
+**The recommendation is A first, provided the two early checks of section 7 pass, and B only
+if A is measured and found wanting.**
 
 The reasons:
 
-- **A answers the complaint directly.** The complaint is the choice of the copy, and A changes
-  exactly that.
+- **A answers the complaint as I read it.** If the complaint is the choice of the copy, A
+  changes exactly that. Whether it is, the first look of section 7 has to show.
 - **A is the viewer's own way of working.** The viewer is "the engine with a few hundred lines
   of glue", and what the engine lacks is changed in small, named edits while the page is built
   (`source/scripts/neuroglancer.mjs`). The overview for many tiles already works like this: a
   rule, carried by each source, that the page and the worker both obey.
-- **The engine already has the two hooks that A needs.** The rule for choosing a copy lives in
-  one function that the page and the worker share. And the routine that draws a chunk already
-  accepts a box to cut the chunk to, so drawing only part of a chunk needs no new machinery.
+- **The engine already has part of what A needs.** The rule for choosing a copy lives in one
+  function that the page and the worker share. The routine that draws a chunk can cut the
+  chunk to a box, so drawing only part of a chunk needs no new machinery; what is new is that
+  the box and the step have to be set for each chunk.
 - **B is months, and most of B's work is not about the picture.** It is about tiles, channels,
-  time, the live run and the pointer, all of which work today.
+  time, the live run and the pointer, all of which work today. BigVolumeViewer also has no
+  "Blend", so that projection would have to be designed by us.
 - **A teaches us whether B is needed.** If detail by distance removes the complaint, B is not
   needed. If it does not, we will know exactly what is still missing, and B can be planned for
-  that.
+  that. This is not free: the drawing changes of A would not be reused by B.
 
 C is not recommended at all.
 
@@ -224,6 +314,49 @@ C is not recommended at all.
 
 Each step ends in something that can be checked. The steps are small on purpose, in the way the
 viewer was built so far: try it, measure it, and keep only what works.
+
+Two things come before step 0, and neither needs anything to be built in the engine. A third,
+a quick trial, comes before step 1. The microscope computer is part of all three, because
+tests in a container without a graphics card can count chunks but cannot tell whether anything
+is smooth.
+
+### First: a look at real data, and your answer
+
+Before anything in this plan is treated as settled:
+
+- **Look side by side.** Open one of your own datasets in the 3D view of the Volume Viewer, and
+  the same dataset in BigVolumeViewer. mesoSPIM can save a run as BigDataViewer HDF5, which
+  Fiji opens directly. This shows what today's view does wrong on your data, and what "right"
+  looks like, including how the change from one copy to the next looks in "Max".
+- **Say what bothers you most.** This is question 1 of section 10: that close-ups are not
+  sharp, that it is slow or runs out of memory, that parts are missing while it loads, the
+  look of "Blend", or the way the view cuts and turns.
+- **If there is an hour to spare, try Kiln** on an OME-Zarr dataset in an ordinary modern
+  browser (section 5).
+
+If the answer is about the cut at the front or about how the view turns, this plan is aimed at
+the wrong thing, and it is rewritten before anything is built.
+
+### The gate before stage 1: how long does a frame with thousands of chunks take?
+
+Stage 1 keeps drawing chunk by chunk, and at one terabyte it would draw thousands of chunks in
+a frame (section 4, point 2). Whether the microscope computer can do that is a single number,
+and it can be measured with the viewer as it is today.
+
+- **The scene.** The viewer's README records an acquisition of 36 tiles in two channels that
+  needs 3,456 chunk draws for a frame of the 3D view when the overview is switched off. (The
+  README counts draws; a chunk that is drawn in more than one pass counts more than once.) The
+  overview can be switched off from Python (`Viewer.offer_overview`).
+- **The measurement.** Show that scene in the mesoSPIM window on the microscope computer, and
+  time a frame while the view turns and after it has come to rest. From this follows the cost
+  of drawing one chunk on that computer.
+- **What it decides.** If a frame of a few thousand chunks is quick enough, at least when the
+  view stands still, stage 1 is worth building, and the measured cost per chunk sets the two
+  values of the chunk ceiling. If it is not, the effort goes straight to the one-pass drawing
+  of stage 2, or the goal for one terabyte is set lower.
+- **What "quick enough" means** has to be agreed before the measurement, not after. A
+  proposal: a still picture is drawn within a quarter of a second, and a moving one reaches at
+  least 15 frames per second with the number of chunks its lower ceiling would allow.
 
 ### Step 0. Measure what we have
 
@@ -233,17 +366,30 @@ page tests already count such things for the many-tiles work.
 - **The views:** a whole tile from outside; the same tile zoomed in to a small structure near
   the front; the view from inside a large specimen; an acquisition of many tiles, from far
   away, from a middle distance and close up.
-- **The sizes:** a small dataset, and the two pretend datasets of one terabyte from sections 4
-  and 10 (one large specimen, and a run of many time points), which are built first. The flat view is measured on it as well as the 3D view, and so is the
-  time it takes to open.
-- **The numbers:** which copy is drawn; how many chunks are loaded and drawn; how much memory
-  is used on the graphics card; how long a frame takes while turning; how long until the picture
-  is sharp after a move.
-- **A reference picture.** Look at one of our own datasets in BigVolumeViewer. mesoSPIM can
-  save a run as BigDataViewer HDF5, which Fiji opens directly. This settles what "right" looks
-  like on our data, and it costs an hour.
+- **The sizes:** a small dataset, and a pretend dataset of one terabyte shaped like one large
+  specimen (section 4, point 6), which is built first.
+- **The numbers that are counted here in the tests:** which copy is drawn; how many chunks are
+  loaded and drawn; how much memory is used on the graphics card.
+- **The numbers that are taken on the microscope computer**, on a real dataset: frames per
+  second while turning, and seconds until the picture is sharp after a move. These are the
+  figures the gate after stage 1 compares against.
 
-Step 0 also needs your eyes: section 10 lists the questions that are still open.
+### A trial before step 1: one tile from two copies
+
+This is a rough trial that is thrown away afterwards. It draws the front half of one real tile
+from one copy and the back half from the next smaller copy, in "Max" and in "Blend", and we
+look at it on the microscope computer.
+
+It is far less work than the cells, and it tests the two things we know least about:
+
+- **How the change of copy looks on your data.** The writer makes each smaller copy by
+  averaging, so a bright spot the size of one voxel keeps only a quarter or an eighth of its
+  brightness in the next copy. "Max" is the projection that notices this (section 9).
+- **Whether the engine can be made to cut and to step chunk by chunk** in the way section 6
+  describes, also in the old browser of the window.
+
+If the change of copy looks wrong to you in "Max", that is known before the cells are built,
+and section 9 lists what could be tried.
 
 ### Step 1. Divide the specimen into cells, and give each cell a copy
 
@@ -255,6 +401,14 @@ The rule for a cell is the one the Detail slider already uses, applied at the ce
 distance and not at one point for the whole view: *one voxel of the copy should cover about so
 many pixels of the screen at the place where the cell is nearest to the eye.* The cell gets the
 finest copy whose voxels are not smaller than that.
+
+The rule has to say which side of a voxel it means, because our voxels are not cubes: the
+writer's first smaller copies halve only the two directions of the camera image and leave the
+direction of the light sheet alone. The engine today takes an average of the three sides. The
+plan takes the largest side as it is seen from the eye, which is what BigVolumeViewer does.
+Looking down a stack, as the camera does, that is a side in the camera image; looking at a
+stack from the side, it is usually the spacing between the planes. The trial above is the place
+to see whether this choice looks right.
 
 Check: a picture in which every cell is tinted by its copy, for the views of step 0. The fine
 cells must sit in front and the coarse ones behind, and the number of cells must stay small.
@@ -271,9 +425,22 @@ and its first smaller copies halve only x and y. So the chunks of one copy do no
 inside the chunks of the next. The cells are therefore laid out on their own grid, and every
 chunk is cut to its cell. That is why the cut-to-a-box that the engine already has matters.
 
+Three more things belong to this step (section 6 lists the places in the engine):
+
+- **The box and the step are set for each chunk.** Today the engine sets them once for a whole
+  tile.
+- **"Blend" is corrected for each region.** "Blend" adds up what lies along a line of sight,
+  and the engine corrects the brightness for the number of steps taken. Today that is one
+  number for the whole view. Once coarse regions are walked in larger steps, the correction
+  has to follow the region, or a coarse region would look thinner than a fine one beside it.
+- **The pointer and the histogram follow.** The pass that finds the value under the pointer
+  and the pass that makes the histogram for Auto contrast go over the same chunks, cut in the
+  same way.
+
 Check: with every cell forced to the same copy, the picture must be the same, pixel for pixel,
-as today's picture of that copy. Then, with the rule switched on, the views of step 0 are
-compared with today's by eye and by the numbers.
+as today's picture of that copy. In "Blend", a test volume of even brightness must stay even
+across a change of copy. Then, with the rule switched on, the views of step 0 are compared with
+today's by the numbers here, and by eye and by frames per second on the microscope computer.
 
 ### Step 3. Never a hole
 
@@ -290,6 +457,11 @@ The page adds up what the chosen cells would need: the memory, against the graph
 share (the limit that `memory.py` suggests or the configuration sets), and the number of chunks
 that would be drawn in a frame. If either is over its ceiling, the rule is relaxed for the
 whole view until both fit, and the 3D card says so.
+
+The ceiling for chunks has two values, both taken from the measurement of the gate before
+stage 1: a low one while the view is moving, so that turning stays smooth, and a higher one
+once it has come to rest, so that the still picture is as sharp as the computer allows. The
+viewer already switches between a coarser and a finer picture in this way.
 
 Check: on the pretend dataset of one terabyte, the zoomed-in and the from-inside views stay
 under both ceilings, and the window stays alive however the view is moved.
@@ -315,23 +487,32 @@ touches:
 - the value under the pointer and the double-click that gives mesoSPIM a position;
 - the page as built for the old browser of the window.
 
-### Step 7. On the microscope computer
+### Step 7. The last check on the microscope computer
 
-The rehearsal (`demo --live --window`) and a real dataset, in the mesoSPIM window, on the
+The microscope computer has by now been used several times: for the first look, for the gate
+before stage 1, for the numbers of step 0, for the trial and after step 2. This last visit is
+the whole thing together:
+the rehearsal (`demo --live --window`) and a real dataset, in the mesoSPIM window, on the
 Windows computer with its own graphics card. Headless tests here cannot stand in for that.
 
 ### The gate after stage 1
 
-Stage 1 is good enough, and stage 2 is not started, if on the views of step 0:
+Stage 1 is good enough, and stage 2 is not started, if on the views of step 0, measured on the
+microscope computer:
 
-- the front is drawn from the finest copy when zoomed in, within the memory limit;
-- this holds on a dataset of one terabyte as it does on a small one, and such a dataset opens
-  in a time you find acceptable;
-- turning the specimen is as smooth as today, or smoother;
+- the front is drawn from the finest copy when zoomed in, within the memory limit, on a real
+  large dataset as on a small one;
+- turning the specimen gives at least as many frames per second as step 0 measured for
+  today's view, and never fewer than 15;
+- after a move, the picture is sharp within 2 seconds when the data lies on a local disk;
 - the picture is never empty while it loads;
-- and you look at it and the complaint is gone.
+- the change from one copy to the next does not disturb you in "Max", and "Blend" is even
+  across it;
+- and you look at it and the complaint you named in the first look is gone.
 
-If one of these fails, the numbers say which, and that decides what stage 2 is for.
+The figures of 15 frames and 2 seconds are proposals. They are fixed, by you, when step 0 has
+shown what today's view reaches, and before stage 1 is built. If one of the points fails, the
+numbers say which, and that decides what stage 2 is for.
 
 ## 8. Stage 2, only if needed: our own drawing in one pass
 
@@ -348,6 +529,15 @@ commitment.
 - **Loading stays the engine's:** its chunks, its decoding, its memory accounting. Only the
   drawing is replaced.
 
+Two things that reading BigVolumeViewer's source added (section 5):
+
+- **"Blend" would be ours to design.** BigVolumeViewer draws only "Max" in its one pass. Since
+  "Max" and "Blend" both have to work, stage 2 includes working out a "Blend" that adds up
+  correctly while the steps grow with distance.
+- **Fewer pixels is a tool as well.** BigVolumeViewer stays smooth partly by drawing a small
+  picture and only a part of its pixels in a frame. The same idea would be available to us for
+  the moving view.
+
 What would have to be found out first:
 
 - Whether the old browser can smooth between 16-bit voxels on the graphics card by itself, or
@@ -359,13 +549,31 @@ It should be planned in detail only when the gate says it is needed.
 
 ## 9. Risks
 
-- **A visible seam where a fine cell meets a coarse one.** A smaller copy is an average, so a
-  small bright spot is dimmer in it. In "Max" this can show as a step in brightness at a cell's
-  edge. BigVolumeViewer has the same property. Step 2's comparison will show how visible it is
-  on our data. If it disturbs, the change-over can be moved further back.
-- **The cost of drawing many chunks.** The engine does a fixed amount of work per chunk drawn.
-  The rule keeps the count bounded, because far cells are few and large, but step 0 and step 2
-  must show the numbers.
+- **Fine bright structures grow dimmer with distance in "Max".** The writer makes each smaller
+  copy by averaging (`ds2_mean_uint16` in its code), so a bright spot the size of one voxel
+  keeps a quarter or an eighth of its brightness in the next copy. "Max" shows the brightest
+  voxel along each line of sight, so it notices. This is not one edge: every doubling of
+  distance brings another change of copy, so thin fibres or small nuclei would dim in steps
+  from front to back, and a structure would change brightness as it crosses a boundary while
+  you turn the specimen. Today's view does not have this, because it draws everything from one
+  copy. BigVolumeViewer does have it, and does not smooth it. The first look and the trial show
+  how much it disturbs on our data. If it does, there are three things to try, none of them
+  free:
+  - Move the change of copy further back. This does not remove the step; it puts it where it
+    shows less, and it costs memory.
+  - Let the writer save smaller copies that keep the brightest voxel and not the average, for
+    use in "Max". This costs disk space and a change to the writer, and such copies would look
+    wrong in the flat view, so they would have to be extra.
+  - Smooth between two copies across a boundary. This is only practical when the picture is
+    drawn in one pass, so it would point towards stage 2.
+- **"Blend" can show a step of another kind**, if the correction for the length of a step is
+  not made for each region (step 2). This one is ours to get right, and a test checks it.
+- **The cost of drawing many chunks.** The engine does a fixed amount of work per chunk drawn,
+  and at one terabyte the count is in the thousands. This is the risk most likely to end stage
+  1, which is why it is measured in the gate before stage 1 and not after.
+- **The complaint may be something else.** If what feels wrong is the cut at the front or the
+  way the view turns (section 1), detail by distance does not help. The first look is there to
+  find this out.
 - **Many tiles at a middle distance** may be slow whatever is done inside one tile (section 4,
   point 3). If so, a second overview at a middle size, or one picture per group of tiles, would
   be the next thing to try.
@@ -376,8 +584,12 @@ It should be planned in detail only when the gate says it is needed.
   mean more to carry when the engine is updated.
 - **Two rules about detail.** The overview for many tiles is also a rule about which source is
   drawn when. The two must not fight; step 6 tests this.
-- **The estimates are rough.** Stage 1 looks like a matter of days to a couple of weeks of
-  work with its tests, and stage 2 like months. Step 0 and step 1 will tell more.
+- **The estimates are rough.** Stage 1 looks like several weeks of work with its tests, and
+  stage 2 like months. Both are guesses. The trial before step 1 will tell more, because it
+  touches the same places in the engine.
+- **Part of stage 1 may be a detour.** If stage 2 is needed in the end, the changes to the
+  engine's drawing made in stage 1 are replaced (section 4). The gate before stage 1 is there
+  to make this unlikely, not impossible.
 
 ## 10. What is decided, and what is still open
 
@@ -386,8 +598,10 @@ It should be planned in detail only when the gate says it is needed.
 - **Both kinds of terabyte have to work**: one large specimen without time points, and a run
   of many time points. The large specimen is the hard case and sets the design. A run of many
   time points is shown one time point at a time, which the viewer already does, so there the
-  work is in opening it and in stepping through time. The tests get one pretend dataset of each
-  kind.
+  work is probably in opening it and in stepping through time. That is a guess and has not
+  been measured; it is taken up in the plan for large datasets
+  ([`volume-viewer-large-datasets-plan.md`](volume-viewer-large-datasets-plan.md)). The tests
+  get one pretend dataset of each kind.
 - **The format is OME-Zarr.** The promise of one terabyte is made for OME-Zarr as the
   microscope's writers save it, with its smaller copies. A plain Zarr array without smaller
   copies cannot be shown at this size by any viewer, because there is nothing coarse to draw
@@ -423,7 +637,9 @@ files. Two things follow.
 ### What is still open
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
-   slow or runs out of memory, that parts are missing while it loads, or the look of "Blend"?
+   slow or runs out of memory, that parts are missing while it loads, the look of "Blend", or
+   the way the view cuts away the front and turns about one point? This question now comes
+   before everything else (section 7, "First").
 2. **Should "Blend" one day hide what lies behind?** Today, and after stage 1, the front does
    not hide the back in either projection. For reference, what the three projections show:
    - *Max* shows, for every pixel, the brightest voxel that lies behind it. Fine bright
@@ -439,18 +655,35 @@ files. Two things follow.
 3. **How large is a tile, and how many tiles and channels** does a large specimen have? The
    pretend dataset should be shaped like a real one.
 4. **Does such data lie on a local disk or on a network drive** when it is looked at?
+5. **Which figures should the two gates use?** Section 7 proposes a still picture within a
+   quarter of a second and 15 frames per second while moving for the gate before stage 1, and
+   15 frames per second and 2 seconds until sharp for the gate after it. They are yours to
+   set.
+6. **Is a newer Qt for the mesoSPIM window a realistic option one day?** It would bring a
+   newer browser into the window, and with it the newer way of using the graphics card that
+   viewers such as Kiln need. It is a change to all of mesoSPIM and not to the viewer alone,
+   and nobody has looked into it. It is noted here so that it is not forgotten.
 
-None of these holds up step 0.
+Question 1 comes first. Questions 3 and 4 are needed for the pretend dataset and for the plan
+for large datasets. The others do not hold anything up.
 
 ## Sources
 
 - The viewer's own code and README on `data-viewer-py312`, read in full for the parts named
   above.
 - Neuroglancer 2.41.2, `volume_rendering/base.js`, `volume_rendering/backend.js`,
-  `volume_rendering/volume_render_layer.js`, read from the installed package.
+  `volume_rendering/volume_render_layer.js`, read from the installed package. On 2026-12-08
+  this was still the newest published version, and the development version's
+  `src/volume_rendering/base.ts` still chose one copy for the whole view.
+- The writer's code for its smaller copies and their chunks:
+  `mesoSPIM/src/plugins/support_files/ImageWriters/OmeZarrWriterMP/omezarr_writer.py`.
 - The Chromium version of the window: `legacy_browser.js` in the viewer for Windows (83), and
   the pinned PyQtWebEngine installed on Linux, which reports Chromium 87.
-- BigVolumeViewer: from memory of its source (<https://github.com/bigdataviewer/bigvolumeviewer-core>).
+- BigVolumeViewer: its source at commit `ea965b8`
+  (<https://github.com/bigdataviewer/bigvolumeviewer-core>), read for how a copy is chosen for
+  a block (`blockmath/MipmapSizes.java`), the lookup table (`render/VolumeBlocks.java`), the
+  drawing (`multi_volume.frag`, `sample_volume_blocks.frag`, `accumulate_mip_blocks.frag`) and
+  the default settings (`VolumeViewerOptions.java`). The program was not run.
   The BigDataViewer paper describes the loading of coarse copies first and the stand-ins
   (<https://arxiv.org/pdf/1412.0488>).
 - Kiln, found by a search and not tried

@@ -4,6 +4,11 @@ Written on 2026-12-08. It reviews [`volume-viewer-3d-plan.md`](volume-viewer-3d-
 stood at commit `0db1118`. The plan itself is not changed by this review; the last section
 lists the changes I would make to it, for you to accept or refuse.
 
+Added later on 2026-12-08: the eight changes were accepted and have been worked into the plan.
+For the eighth, the source of BigVolumeViewer was read, which this review still lists as not
+checked. Kiln has not been tried. What follows is the review as it was written, against the
+earlier text of the plan.
+
 One caution before you read on. This review was written by the author of the plan. I looked
 for weak points as hard as I could, and I checked facts again where I could, but it is not an
 independent read. If the plan is going to cost weeks of work, a second reader would be worth
