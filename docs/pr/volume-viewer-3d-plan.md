@@ -19,6 +19,13 @@ of this branch:
    `e431db1`). This is now the fallback, and section 9 keeps its design.
 3. Kiln as the 3D panel. This file.
 
+**Added last on 2026-12-08: the route is being weighed once more.** Four requirements were
+named after this file was written: 16-bit values, more than four channels at once, quick
+switching between the flat view and 3D, and a 3D view that is good during a run as well.
+Section 6 has a table of how the two routes meet them. Taken together they speak more for
+building inside the engine than this file assumes. Nothing below has been rewritten for that
+yet, because the choice is yours.
+
 **Added after a survey of how others do this**
 ([`volume-viewer-3d-prior-art.md`](volume-viewer-3d-prior-art.md)): the route stands, but there
 is a second candidate for the 3D panel beside Kiln, the accelerated 3D view of the Vitessce
@@ -132,13 +139,18 @@ change in how the 3D picture is made.
 6. **The values stay 16-bit**, so that the contrast range can be set freely in the viewer on
    the full range the camera gives.
 7. **More than four channels can be shown at once.**
-8. **Everything that works today keeps working, and stays the engine's**: the flat view,
-   several tiles, several channels, contrast and colour, time points, a run that is being
-   acquired, the overview for many tiles, and the double-click that tells mesoSPIM where to
-   move.
-9. **One window and one set of controls.** The 3D panel looks and behaves like a part of the
-   Volume Viewer, whoever draws it.
-10. **There is always a 3D view.** Where WebGPU is not available, the engine's own 3D drawing
+8. **Clicking between the flat view and 3D is quick.** The first 3D picture is there at once,
+   coarse if need be, and it sharpens within seconds. Going back to the flat view is as quick
+   as it is today.
+9. **It is a live viewer as well.** During a run the 3D view shows the tiles that are finished
+   with the same quality as afterwards, and the tile that is being acquired as it grows.
+10. **Everything that works today keeps working, and stays the engine's**: the flat view,
+    several tiles, several channels, contrast and colour, time points, a run that is being
+    acquired, the overview for many tiles, and the double-click that tells mesoSPIM where to
+    move.
+11. **One window and one set of controls.** The 3D panel looks and behaves like a part of the
+    Volume Viewer, whoever draws it.
+12. **There is always a 3D view.** Where WebGPU is not available, the engine's own 3D drawing
     is shown, as today.
 
 And what this plan does not try to do:
@@ -367,6 +379,34 @@ The reasons:
   channels, and it does not have 16-bit values.
 - **The 3D view will need the newer browser.** In the Qt5 window of today, and wherever WebGPU
   is not available, the engine's own 3D drawing is shown.
+
+### How the two routes meet what is now required
+
+Added at the end of 2026-12-08. "Inside the engine" is the fallback of section 9: our own block
+store as a part of Neuroglancer's 3D drawing.
+
+| What is required | Kiln beside the engine | Our own block store inside the engine |
+|---|---|---|
+| 16-bit values | Yes. | Yes. It is the engine's own way of keeping them. |
+| More than four channels | A change to Kiln's drawing code. | Yes. Every channel is a layer of the engine, and there is no fixed number. |
+| Quick switching between flat and 3D | Two loaders and two stores. Both are kept loaded, and Kiln has to be filled in the background while you look at the flat view. | One loader. A chunk the flat view has unpacked is there for 3D as well. |
+| Good during a run | Kiln cannot be told that data has changed. Either it is changed to allow that, or the engine draws 3D for as long as a run lasts. | The engine already follows a run. Blocks of a tile that grows are replaced as it grows. |
+| Many tiles | A supplier of ours that presents them as one volume. | The engine places each tile, as today. |
+| The pointer and the double-click | The engine draws an unseen picture to answer them. | The engine's, as today. |
+| "Max" and "Blend" | "Max" yes. Its "Blend" is a different one. | Both as today, corrected for the length of a step. |
+| A new browser | Needed, for WebGPU. | Not needed. |
+| What we write | Little at first, then six pieces that join two programs, some of them inside Kiln. | The block store and the walk along the lines of sight, in WebGL 2. |
+| A first result | In days. | In weeks. |
+| What we depend on | A young project with one author. | The engine's inner workings, at the version we fix. |
+
+Every row but the last three favours building inside the engine. The reason is simple: each of
+the new requirements is something the engine already does, and Kiln would have to be taught it
+or be joined to the engine for it. What speaks for Kiln is that its drawing exists today and
+can be looked at within days.
+
+The survey also makes the route inside the engine less daunting than it looked when it was
+set aside: the method is the settled one, and the Vitessce project has it written for WebGL 2,
+with a maximum projection and several channels, under a licence that allows reuse.
 
 **What was set aside.**
 
@@ -856,6 +896,8 @@ Different, because of where we run:
   between the two candidates for the 3D panel as they stand: Vitessce's view keeps its data in
   8 bits, so Kiln is the one to try first, with its limit of four channels raised. Vitessce's
   view stays worth a look, and its code stays the starting point for the fallback.
+- **Clicking between the flat view and 3D has to be quick**, and **the 3D view has to be good
+  during a run as well**, not only afterwards.
 - **A minimum projection is not required.** You are not sure it is needed. Where the 3D card
   offers "Min", the engine draws it.
 - **"Max" and "Blend" both have to work properly.** With Kiln, what "Blend" should be is a
@@ -915,6 +957,9 @@ is enough for the first look and for step 1.
 
 ### What is still open
 
+0. **Which route?** With the requirements of the table in section 6, do we build inside the
+   engine, with Kiln kept as a quick look at what such a picture can be, or do we stay with
+   Kiln in the 3D panel?
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, the look of "Blend", or
    the way the view cuts away the front and turns about one point?
