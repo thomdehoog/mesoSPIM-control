@@ -136,7 +136,8 @@ For each check, note what you saw. A sentence is enough.
     `[` and `]`. The old picture should stay until the new one is there, with
     no dark moment in between.
 11. **A full store.** Zoom in and move around for a minute. If the line under
-    **Drawing** says "drawn coarser: the store is full", note it, and note how
+    **Drawing** says "drawn coarser: the view asks for more than the store
+    holds", note it, and note how
     the picture looks. Then try a larger `block_memory_MB` and see whether the
     message goes away. The Windows Task Manager (Performance, GPU, "Dedicated
     GPU memory") shows how much of the card is in use; it should stay well

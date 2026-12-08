@@ -116,6 +116,10 @@ async function whenComplete(viewer, limitMs = COMPLETE_LIMIT_MS) {
       continue;
     }
     if (since !== null) return since - begin;
+    // The browser hands a picture to the graphics card and carries on. Reading a
+    // pixel back waits until the card has really drawn it (see the top of this file),
+    // so the time that is written down is the time the picture was on the screen.
+    display.gl.readPixels(0, 0, 1, 1, display.gl.RGBA, display.gl.UNSIGNED_BYTE, new Uint8Array(4));
     since = now();
   }
   return null;

@@ -512,7 +512,7 @@ export function blocksSaid(status) {
   if (status.drawn.waiting > 0) parts.push(`${status.drawn.waiting} ${status.drawn.waiting === 1 ? "tile" : "tiles"} still to come`);
   if (status.missing > 0) parts.push(`${status.missing} ${status.missing === 1 ? "block" : "blocks"} on the way`);
   if (status.coarser > 0) {
-    parts.push("drawn coarser: the store is full");
+    parts.push("drawn coarser: the view asks for more than the store holds");
     notes.push("What is in view does not fit the store at the Detail chosen, so everything is drawn from coarser copies. A larger store (block_memory_MB), a lower Detail or zooming in helps.");
   }
   if (status.drawn.engine > 0) {

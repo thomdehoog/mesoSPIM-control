@@ -688,7 +688,8 @@ class Blocks {
     this.histogramPrograms = new Map();
     this.store = null;
     this.tiles = new Set();
-    // How many notches coarser than asked everything is drawn, because the store is full.
+    // How many notches coarser than asked everything is drawn, because the view asks
+    // for more blocks than the store holds.
     this.coarser = 0;
     this.claimed = 0;
     // The number of the picture being drawn, and of the one before it.
