@@ -13,6 +13,10 @@ inside the engine.** This file is now the plan for that. The earlier text is kep
 history of this branch (commit `56407b0`), and section 6 says briefly why its route was set
 aside.
 
+Added on 2026-12-08: a move of mesoSPIM to Qt6 is being considered. Section 10 says what that
+would change for this plan; in short, it removes the plan's largest unknown and does not
+change the route.
+
 Opening a large dataset, the flat view at one terabyte and runs of many time points are not in
 this file. They have a short plan of their own,
 [`volume-viewer-large-datasets-plan.md`](volume-viewer-large-datasets-plan.md).
@@ -487,6 +491,9 @@ turning, and seconds until the picture is sharp after a move.
 **The pretend dataset** of one terabyte, shaped like one large specimen, is built here too
 (section 4, point 6).
 
+If the move to Qt6 (section 10) is likely, the probe is also opened once in a Qt6 window on
+the same computer. It takes minutes, and it shows how much the newer browser gains.
+
 Check: the probe's three answers are written into this plan. If the walk does not run in the
 old browser, or is far too slow, the route is in question before anything has been built, and
 we talk.
@@ -619,7 +626,8 @@ shown what today's view reaches.
     possible, at the price of two lookups for each step near a boundary.
 - **The old browser.** The walk is a longer program than anything the viewer runs on the
   graphics card today. Whether Chromium 83 on Windows accepts it and runs it quickly is not
-  known. The probe of step 0 is there to find out before anything is built.
+  known. The probe of step 0 is there to find out before anything is built. A move to Qt6
+  would replace that browser with a current one and take this risk away (section 10).
 - **The speed of the walk.** One walk for a whole tile takes about as many steps as today's
   drawing, with a lookup added. If that is too slow while moving, the answers are a coarser
   Detail during a move, which the viewer already has, and fewer pixels during a move, which
@@ -657,8 +665,6 @@ The new drawing makes these possible. Each would be a plan of its own.
 - **Fewer pixels, sharpened over several frames**, as Kiln does, for a calmer picture.
 - **Asking only for blocks that a line of sight really reaches**, which matters once the front
   can hide the back.
-- **A newer Qt for the mesoSPIM window.** It would bring a newer browser and WebGPU. It is a
-  change to all of mesoSPIM and not to the viewer alone, and nobody has looked into it.
 
 ## 10. What is decided, and what is still open
 
@@ -698,6 +704,43 @@ files. Two things follow.
   on 2026-12-08 is not to run a local model, so the question does not arise. It comes back if
   that changes.
 
+### What is being considered: a move to Qt6
+
+On 2026-12-08 you said that a move of mesoSPIM from Qt5 to Qt6 is being thought about. Qt is
+the toolkit the mesoSPIM windows are built with, and the browser inside the Volume Viewer
+window comes with it. I installed today's Qt6 web view (PyQt6-WebEngine 6.140) in a test
+folder and asked it what it carries. This computer has no graphics card, so what follows says
+what the browser offers, not how fast it is.
+
+- **The browser would be Chromium 140, from 2025**, where the window has Chromium 83, from
+  2020, today.
+- **The plan's largest unknown goes away.** Whether the old browser accepts and runs the new
+  drawing program is the first risk in section 9. A current browser runs programs of this kind
+  every day.
+- **Smoothing between voxels becomes cheap.** The newer browser can keep 16-bit values on the
+  graphics card in a form the card smooths by itself. The old one cannot, which is why
+  smoothing is under "what comes later".
+- **WebGPU is offered by the browser**, the newer way of using the graphics card that Kiln
+  needs. Whether it really works in the mesoSPIM window has to be tried on the microscope
+  computer with its graphics card; here it could not be.
+- **The viewer itself is ready.** Its own code already works with Qt5 and Qt6 alike
+  (`viewer.py` tries PyQt5, PyQt6, PySide6 and PySide2). Only the small file that puts it into
+  the mesoSPIM menu names Qt5 directly. The work of the move is in the rest of mesoSPIM, where
+  about sixty files do.
+
+**What it does not change is the route.** The engine draws with WebGL 2, the older way, in
+every browser, and a picture made with WebGPU cannot share a block store with it. So even in a
+Qt6 window the new 3D drawing is built inside the engine, in WebGL 2, exactly as section 7
+describes. With Qt6, Kiln could be shown inside the mesoSPIM window, but everything that made
+it "not seamless" stays: one image and no tiles, the data held twice, and no run that is being
+acquired.
+
+**What it changes is the order of care.** The new drawing is written so that it runs in both
+browsers, which costs nothing extra, because WebGL 2 is the same in both. If Qt6 arrives before
+the 3D work is finished, no time is spent on working round the old browser's limits, and
+smoothing between voxels can move from "later" into the plan. If Qt6 arrives later or not at
+all, the plan stands as written. Either way the 3D work does not wait for it.
+
 ### What is still open
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
@@ -721,6 +764,9 @@ files. Two things follow.
 5. **Which figures should "good enough" use?** Section 8 proposes 15 frames per second while
    turning and 2 seconds until sharp. They are yours to set.
 
+6. **Is the move to Qt6 likely to happen before the 3D work is finished**, which I guess at
+   two to three months? The answer decides how much care the old browser gets.
+
 None of these holds up step 0. Questions 3 and 4 are needed for the pretend dataset and for the
 plan for large datasets.
 
@@ -739,6 +785,10 @@ plan for large datasets.
   `mesoSPIM/src/plugins/support_files/ImageWriters/OmeZarrWriterMP/omezarr_writer.py`.
 - The Chromium version of the window: `legacy_browser.js` in the viewer for Windows (83), and
   the pinned PyQtWebEngine installed on Linux, which reports Chromium 87.
+- Qt6: PyQt6 6.12.1 with PyQt6-WebEngine 6.140.1, installed in a test folder on 2026-12-08
+  and asked from a small page. It reports Chromium 140.0.7339.264, WebGL 2 with the extension
+  `EXT_texture_norm16`, and a `navigator.gpu` object (with the browser's switch for WebGPU
+  set), but no WebGPU adapter on a computer without a graphics card.
 - BigVolumeViewer: its source at commit `ea965b8`
   (<https://github.com/bigdataviewer/bigvolumeviewer-core>), read for how a copy is chosen for
   a block (`blockmath/MipmapSizes.java`), the lookup table (`render/VolumeBlocks.java`), the
