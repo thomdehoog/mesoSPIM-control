@@ -405,20 +405,31 @@ It should be planned in detail only when the gate says it is needed.
 The microscope computer has a GeForce GTX 1080 Ti with 11 GB, as noted in the assistant's plan
 files. Two things follow.
 
-- **The viewer's share.** By itself the viewer takes half of the card's memory and at most
-  4,000 MB. On this card the configuration could give it more, and section 4 shows that more
-  memory is directly more sharpness.
-- **The card may be shared.** If a local model for the AI Assistant runs on the same card, it
-  takes between 6 and 10 GB of the 11. The viewer and the model then cannot both have what they
-  want. This has to be decided before either is given its share: which of the two has the card
-  while an acquisition is looked at.
+- **The viewer's share stays at its default**: half of the card's memory and at most 4,000 MB.
+  It can be raised by hand whenever that is wanted, with `gpu_memory_MB` in the `volume_viewer`
+  section of the microscope's configuration file. Section 4 shows that more memory is directly
+  more sharpness.
+- **The card is the viewer's, as things stand.** A local model for the AI Assistant would take
+  between 6 and 10 GB of the 11, and the two could not both have what they want. The intention
+  on 2026-12-08 is not to run a local model, so the question does not arise. It comes back if
+  that changes.
 
 ### What is still open
 
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, or the look of "Blend"?
-2. **Which projection do you use**, mostly "Max" or mostly "Blend"? Stage 1 serves both. A
-   wish for "Blend" in which the front hides the back would point towards stage 2.
+2. **Which projection matters to you**, "Max" or "Blend"? The 3D card offers both, and "Min".
+   - *Max* shows, for every pixel, the brightest voxel that lies behind it. Fine bright
+     structures stand out and nothing is ever hidden, but there is little sense of what is in
+     front and what is behind. It is the maximum projection a microscopist knows.
+   - *Blend* adds up every voxel behind a pixel, as strongly as the Gain slider says. Thick or
+     dense regions then look heavier than thin ones, which gives more sense of a body, and a
+     dim haze can wash the picture out. In the engine's version the front still does not hide
+     the back.
+   - *Min* shows the darkest voxel, for specimens that are dark on a bright ground.
+
+   Stage 1 serves all three. A wish for a view in which the front hides the back would point
+   towards stage 2.
 3. **How large is a tile, and how many tiles and channels** does a large specimen have? The
    pretend dataset should be shaped like a real one.
 4. **Does such data lie on a local disk or on a network drive** when it is looked at?
