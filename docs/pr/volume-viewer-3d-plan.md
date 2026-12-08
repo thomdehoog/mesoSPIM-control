@@ -262,8 +262,12 @@ Two things in it matter for us.
 
   What stands between it and us: it needs WebGPU, a newer way for a web page to use the
   graphics card, so it cannot run in the mesoSPIM window. It shows up to four channels and one
-  time point at a time. I found no way in it to show many tiles side by side, and its examples
-  are of a few gigabytes, so one terabyte in tiles is not something it claims. An ordinary
+  time point at a time. I found no way in it to show many tiles side by side. It also makes no
+  claim about a terabyte: its announcement speaks of datasets of several gigabytes, the
+  largest example in its gallery is about 22 GB unpacked (four channels of 1920 x 1920 x 752
+  voxels, which it calls "a heavy dataset"), and a web search on 2026-12-08 found no report of
+  anyone using it on more. Its method does not depend on the size of the dataset, so it may
+  well work; it has simply not been shown. An ordinary
   modern browser has WebGPU, so an hour with Kiln on one tile of our data is part of the first
   look in section 7. It would also tell us something about the later wish to look at data away
   from the microscope computer.
