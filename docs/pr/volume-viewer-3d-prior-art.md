@@ -384,12 +384,18 @@ longer be changed freely in the viewer.
 
 ## What this changes in the plan
 
-The route stays: Neuroglancer for everything except the 3D panel, and an existing viewer made
-for large volumes in that panel. The survey supports it. The method is the settled one, it has
-been measured in a browser on a graphics card like ours, and the Vitessce project has built
-this very arrangement.
+The survey was written while the plan had another viewer, Kiln, in the 3D panel beside
+Neuroglancer. After it, four requirements were named: 16-bit values, more than four channels
+at once, quick switching between the flat view and 3D, and a 3D view that is good during a
+run. With them the plan went back to building the method inside Neuroglancer, and the survey
+serves that route as follows.
 
-One thing does change. **There are now two candidates for the 3D panel, not one.**
+- **It confirms the method.** What the plan builds is what the field settled on, and it has
+  been measured in a browser on a graphics card like ours.
+- **It gives us something to read while we write.** Vitessce's accelerated 3D view is this
+  method written for WebGL 2, the graphics interface Neuroglancer uses, under a licence that
+  allows reuse. Kiln and BigVolumeViewer are the other two.
+- **It says why neither existing web viewer can simply be put beside Neuroglancer:**
 
 | | Kiln | Vitessce's accelerated 3D view |
 |---|---|---|
@@ -399,35 +405,19 @@ One thing does change. **There are now two candidates for the 3D panel, not one.
 | Maximum projection | yes | yes |
 | Minimum projection | no | yes |
 | Front hides the back | yes | yes |
-| Smoothing between voxels | yes | not checked |
 | Empty blocks | fixed limit | from the darkest and brightest value of each block |
+| Many tiles at once | no | not found |
+| A run that is being acquired | no | not found |
 | Made to be built into another page | yes | no, it is a part of Vitessce |
-| Who maintains it | one author | the Vitessce project, which has several |
 
-**Added after the survey, on 2026-12-08:** you decided that the values stay 16-bit, that more
-than four channels are wanted at once, and that a minimum projection is not required. As the
-two stand, that speaks for Kiln, with its limit of four channels raised: Vitessce's view would
-need its block store changed from 8 to 16 bits, which doubles its memory and touches all of
-its drawing code.
-
-Neither has been seen with mesoSPIM data. The first look of the plan therefore still shows you
-both, and you may find that 8 bits look better than expected. Vitessce's code is also the
-natural starting point for the plan's fallback, our own block store in WebGL 2, which would then
-not start from nothing.
-
-The survey adds these further points, which are worked into the plan:
-
-- **In the first look**, three things to watch for on your own data: the change from one copy
-  to the next in "Max", whether small bright structures dim with distance, and whether the dark
-  surroundings are loaded although they are empty.
-- **In step 1**, what happens when the store is full: whether the picture settles or keeps
-  changing.
-- **In step 3**, the remedy for a full store that the field uses: make everything a notch
-  coarser until it fits, with a margin.
-- **A new, small item for the writer**: the table of the darkest and brightest value of every
-  block. It can be tried independently of everything else.
-- **In "what comes later"**: mixing two copies to hide the change, a fixed time for each frame,
-  the middle of the screen first, and a full-sharpness still for the record.
+- **It adds ideas to the design**, which the plan now carries: one store shared by all tiles
+  and channels; making everything a notch coarser when the store is too small; a soft band in
+  place of a line where the copy changes; and the table from the writer.
+- **It names three weak spots to watch for** in the first look and in the steps: the change
+  from one copy to the next in "Max", small bright structures that dim with distance, and
+  what happens when the store is full.
+- **It fills "what comes later"**: mixing two copies, a fixed time for each frame, the middle
+  of the screen first, copies that keep the brightest voxel, and a full-sharpness still.
 
 And these are consciously left out, because they solve problems we do not have at one
 terabyte: lookup tables in several layers (needed from about a thousand times our size),

@@ -20,6 +20,11 @@ panel is given to another viewer, Kiln, drawn with WebGPU. The block store insid
 became the fallback. The main worry of this review still stands for the new route, and the
 plan keeps its answer to it: a look at real data, and one small trial, before anything is built.
 
+Added last on 2026-12-08: the route went back to the block store inside the engine, after
+four requirements were named that the engine already meets. A second review, by three
+independent readers, is in
+[`volume-viewer-3d-plan-review-2.md`](volume-viewer-3d-plan-review-2.md).
+
 One caution before you read on. This review was written by the author of the plan. I looked
 for weak points as hard as I could, and I checked facts again where I could, but it is not an
 independent read. If the plan is going to cost weeks of work, a second reader would be worth
