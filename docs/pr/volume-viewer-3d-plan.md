@@ -19,6 +19,12 @@ of this branch:
    `e431db1`). This is now the fallback, and section 9 keeps its design.
 3. Kiln as the 3D panel. This file.
 
+**Added after a survey of how others do this**
+([`volume-viewer-3d-prior-art.md`](volume-viewer-3d-prior-art.md)): the route stands, but there
+is a second candidate for the 3D panel beside Kiln, the accelerated 3D view of the Vitessce
+project. The first look of section 8 now shows both. Where this file says "Kiln", read it as
+"the viewer in the 3D panel" until that look has been taken.
+
 Opening a large dataset, the flat view at one terabyte and runs of many time points are not in
 this file. They have a short plan of their own,
 [`volume-viewer-large-datasets-plan.md`](volume-viewer-large-datasets-plan.md).
@@ -298,8 +304,29 @@ gigabytes, the largest example in its gallery is about 22 GB unpacked, and a web
 2026-12-08 found no report of anyone using it on more. Its own list of known problems includes
 the visible change when a region switches from one copy to the next.
 
-A search also found **Residency Octree**, a research system from 2023 for many channels, on
-WebGPU as well. It was not read or tried.
+### A third: the accelerated 3D view of Vitessce
+
+A wider survey, made after the first version of this plan, found a third viewer of the same
+kind in the Vitessce project. It runs in the web browser on the older graphics interface,
+WebGL 2, reads OME-Zarr, has a maximum projection, a minimum projection and a view in which
+the front hides the back, shows up to seven channels, and its camera can be kept in step with
+a Neuroglancer view beside it. Its main limit for us is that it keeps the data in 8 bits. The
+survey describes it and compares it with Kiln point by point.
+
+### What else the survey found
+
+The survey ([`volume-viewer-3d-prior-art.md`](volume-viewer-3d-prior-art.md)) read about
+twenty open-source viewers, the main research papers, and what commercial programs publish.
+In short:
+
+- The method of BigVolumeViewer and Kiln is the settled one in the field.
+- It has been measured in a web browser on a graphics card like ours: 14 milliseconds for a
+  frame of a 13 GB volume with one channel (the Residency Octree paper, 2023).
+- Most viewers for microscopy that run in a browser, napari, Vol-E and Viv among them, do not
+  do this at all. They show one copy that has to fit.
+- Several known ideas are missing in Kiln and may matter on our data. They are taken up in the
+  steps and in "what comes later".
+- Because mesoSPIM writes its own files, some problems can be made easy on the writing side.
 
 ## 6. The route, and what was set aside
 
@@ -332,7 +359,8 @@ The reasons:
 - **What both views show is loaded twice.** The flat view shows a few planes and the 3D view a
   volume, so the overlap is small, but the two do not share a store.
 - **Six things are missing in Kiln** (section 5), and each needs an answer. Section 7 gives one
-  for each.
+  for each. Vitessce's view lacks a different set: it has the minimum projection and seven
+  channels, and it does not have 16-bit values.
 - **The 3D view will need the newer browser.** In the Qt5 window of today, and wherever WebGPU
   is not available, the engine's own 3D drawing is shown.
 
@@ -398,7 +426,19 @@ code that Kiln asks for blocks, and that presents the whole acquisition as one v
 `gpu_memory_MB` in the configuration) is divided: a part for the engine's flat view, and the
 rest as Kiln's budget for its block store.
 
-**6. Falling back.** When the page starts, it asks the browser for WebGPU. If there is none,
+**6. Quick switching between the flat view and 3D.** Kiln and the engine each fetch and unpack
+their own data, and nothing is shared between them. Switching stays quick because both stay
+loaded: Kiln is started once and keeps its block store while its panel is hidden, and only
+stops drawing. The two views also need mostly different data, thin slices at fine detail for
+the flat view and whole volumes at coarser detail for 3D, so there is little that one could
+hand to the other.
+
+Letting the engine unpack the data for Kiln as well is possible, through the supplier of point
+4. It would mean a new piece inside the engine that asks for chunks on Kiln's behalf, the data
+would be held twice all the same, and Kiln's own loading order would be lost. It is therefore
+not planned unless step 1 measures that going to 3D is too slow.
+
+**7. Falling back.** When the page starts, it asks the browser for WebGPU. If there is none,
 or if Kiln fails to start or stops, the engine's own 3D drawing is switched back on and the 3D
 card says so in a sentence.
 
@@ -443,13 +483,18 @@ they cannot show a picture from Kiln (section 5).
 - **Does WebGPU work there?** Open a one-line test page on the microscope computer, in Edge and
   in a Qt6 window. In Edge it should; in a Qt6 window on Windows it is unverified. This takes
   minutes and decides whether Qt6 needs a setting, or pywebview is the simpler way.
-- **Look at one of your own tiles in Kiln**, in Edge on the microscope computer, next to the
-  same data in today's 3D view and, if you like, in BigVolumeViewer. Look at "Max", at the
-  view in which the front hides the back, and at the change from one copy to the next.
+- **Look at one of your own tiles in Kiln and in Vitessce's accelerated 3D view**, in Edge on
+  the microscope computer, next to the same data in today's 3D view and, if you like, in
+  BigVolumeViewer. Look at "Max" and at the view in which the front hides the back.
+- **Three things to watch for**, which the survey names as the known weak spots of this
+  method: whether you see the change from one copy to the next; whether small bright
+  structures grow dimmer with distance in "Max"; and whether the dark surroundings of the
+  specimen are loaded although they are empty.
 - **Say what bothers you most** in today's 3D view (question 1 of section 11).
 
-If Kiln's picture of your data does not convince you here, the route changes before anything
-is built, and section 9 is the alternative.
+This look decides which of the two viewers goes into the 3D panel. If neither convinces you
+on your own data, the route changes before anything is built, and section 9 is the
+alternative.
 
 ### Step 0. Today's numbers
 
@@ -477,6 +522,10 @@ Check, on the microscope computer in Edge:
   Kiln's sharpness set to two pixels per voxel and to one.
 - How long the first picture takes, and how many requests Kiln makes for it, given that every
   block needs eight chunks with our layout.
+- Seconds from switching to 3D until the first picture, and until it is sharp, with the flat
+  view already loaded.
+- What happens when the block store is full: whether the picture settles, or keeps changing
+  because blocks push each other out.
 
 **This is the gate.** If the trial works, looks right to you, and is not slower than today's
 view, the rest is built. If it does not, the reasons are written down here, and the fallback of
@@ -497,6 +546,10 @@ step 0 beside it.
 The Detail slider sets Kiln's rule for choosing blocks and the size of its picture. Kiln's
 budget comes from the graphics card's share. The limit of 1,000 blocks for a channel is raised.
 
+If step 1 showed that a full store does not settle, the remedy the field uses is added: make
+everything a notch coarser until the working blocks fit, with a margin so that it does not
+flip back and forth. BigVolumeViewer does this.
+
 Check: with the share at its default, the store holds what the budget allows, and the view
 from inside a large specimen is as sharp as section 4 says the memory permits. On the pretend
 terabyte the window stays alive however the view is moved.
@@ -509,6 +562,18 @@ stands beside it. "Min" is added to Kiln, or stays with the engine.
 
 Check: each projection that the 3D card offers gives a picture from Kiln or, where it does
 not yet, from the engine, and the card never offers one that shows nothing.
+
+### Beside the steps: a small table from the writer
+
+The survey's main advice is to use the fact that mesoSPIM writes its own files. The writer
+can save, next to each image, a small table with the darkest and brightest value of every
+block. A viewer that reads it knows which blocks are empty under the present contrast range
+without loading them, and which blocks a "Max" line of sight can skip. The table is a few
+megabytes for a terabyte, and a program that does not know it ignores it.
+
+This does not depend on any other step and can be tried on its own. Whether it is worth it
+is decided by the first look: if the dark surroundings are loaded although they are empty,
+this is the cure.
 
 ### Step 5. Channels, contrast and colour
 
@@ -567,8 +632,10 @@ shown what today's view reaches.
 
 ## 9. The fallback: our own block store inside the engine
 
-If Kiln disappoints in the first look or at the gate of step 1, this is the route to weigh
-again. It was the plan before Kiln became possible (commit `e431db1` holds it in full, with
+If both candidates disappoint in the first look or at the gate of step 1, this is the route to
+weigh again. It would no longer start from nothing: Vitessce's accelerated 3D view is this
+method written for WebGL 2 under a licence that allows reuse, and its code would be the place
+to begin. It was the plan before Kiln became possible (commit `e431db1` holds it in full, with
 its steps). It needs no new browser and no other project. Its price is that we write and
 maintain the block store and the walk ourselves, in WebGL 2, as a part of the engine's own 3D
 drawing; I guessed that at two to three months.
@@ -699,8 +766,8 @@ Different, because of where we run:
   nobody has reported using it at this size. The first look and step 1 are there for this, and
   nothing is built before them.
 - **A young project with one author.** Kiln may change quickly, or stop. We fix on one version.
-  Its licence lets us keep and change that version for as long as we need, and the fallback of
-  section 9 remains.
+  Its licence lets us keep and change that version for as long as we need. Vitessce's view is
+  a second candidate with other people behind it, and the fallback of section 9 remains.
 - **WebGPU in the window.** It should work in pywebview, which uses Edge. In a Qt6 window on
   Windows it is unverified. The first look settles it in minutes.
 - **Fine bright structures grow dimmer with distance in "Max".** The writer makes each smaller
@@ -737,6 +804,12 @@ Different, because of where we run:
 
 - **Smoothing between voxels and a calmer picture.** Kiln has both and they can be switched
   on once the basics are right.
+- **Ideas from the survey that neither candidate has**, to be taken up only if the first look
+  or the steps show the need: mixing two copies so that the change between them does not show;
+  a fixed time for each frame, as BigVolumeViewer has; loading the middle of the screen first;
+  and a full-sharpness still picture in "Max" for a figure, built up over many passes.
+- **Smaller copies that keep the brightest voxel**, written by the writer beside the averaged
+  ones, if small bright structures dim too much with distance in "Max".
 - **Surfaces and shading**, which Kiln also has.
 - **Telling Kiln about data that changes**, so that it can show a run while it is acquired.
 - **Looking at data away from the microscope computer.** For a single finished tile, Kiln in
@@ -747,8 +820,10 @@ Different, because of where we run:
 ### What is decided (2026-12-08)
 
 - **Neuroglancer stays.** You are happy with it in general, and not with its 3D part.
-- **The 3D panel is given to Kiln, drawn with WebGPU**, with the engine's own 3D drawing kept
-  for the cases Kiln cannot serve (section 6).
+- **The 3D panel is given to an existing viewer made for large volumes**, with the engine's
+  own 3D drawing kept for the cases it cannot serve (section 6). Kiln, drawn with WebGPU, was
+  the first candidate. The survey added Vitessce's accelerated 3D view as a second, and which
+  of the two it will be is open until you have seen both on your own data.
 - **mesoSPIM will get a current browser under the viewer**, by a move to Qt6 or by pywebview.
   Which of the two is not settled.
 - **Both kinds of terabyte have to work**: one large specimen without time points, and a run
@@ -883,6 +958,8 @@ Questions 1 and 6 are part of the first look. The others do not hold up step 1.
 - pywebview: its documents for version 6.1, found by a search and not run
   (<https://sources.debian.org/src/python-pywebview/6.1%2Bdfsg-1/docs/guide/web_engine.md>),
   and Microsoft's notes on WebView2 (<https://learn.microsoft.com/en-US/microsoft-edge/webview2>).
+- The survey of other viewers, the research literature and commercial programs, with its own
+  list of sources: [`volume-viewer-3d-prior-art.md`](volume-viewer-3d-prior-art.md).
 - BigVolumeViewer: its source at commit `ea965b8`
   (<https://github.com/bigdataviewer/bigvolumeviewer-core>), read for how a copy is chosen for
   a block (`blockmath/MipmapSizes.java`), the lookup table (`render/VolumeBlocks.java`), the
