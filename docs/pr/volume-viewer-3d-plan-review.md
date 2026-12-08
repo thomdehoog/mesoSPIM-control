@@ -15,6 +15,11 @@ review calls "stage 2" or "way B". Points 2 and 3 below, about the size of "way 
 number of chunks drawn, were among the reasons. The text this review refers to is at commit
 `56407b0` of this branch.
 
+Added at the end of 2026-12-08: the route changed once more. Neuroglancer stays, and only its 3D
+panel is given to another viewer, Kiln, drawn with WebGPU. The block store inside the engine
+became the fallback. The main worry of this review still stands for the new route, and the
+plan keeps its answer to it: a look at real data, and one small trial, before anything is built.
+
 One caution before you read on. This review was written by the author of the plan. I looked
 for weak points as hard as I could, and I checked facts again where I could, but it is not an
 independent read. If the plan is going to cost weeks of work, a second reader would be worth
