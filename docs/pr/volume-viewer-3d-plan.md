@@ -320,6 +320,34 @@ The reasons:
 - **Waiting for the engine.** Version 2.41.2 is still the newest published, and its development
   version still chooses one copy for the whole view.
 
+**What is kept open: Kiln's own drawing as the 3D panel, through WebGPU.** Asked on
+2026-12-08: why not use WebGPU? There are two reasons, and one of them may go away.
+
+- The window's browser does not have WebGPU. A move to Qt6, or pywebview, would change that
+  (section 10).
+- The engine is written for WebGL 2 from end to end, and a picture drawn with WebGPU cannot
+  share anything on the graphics card with it.
+
+With a current browser there would be a real second route. Kiln can be built into another
+page, and it accepts the data from a supplier that the host page writes (its `DataProvider`).
+So the 3D panel could be Kiln itself, drawn with WebGPU over the engine's panel, and fed with
+blocks by a supplier of ours that presents a whole tiled acquisition as one volume.
+
+- **What it would save:** writing the block store and the walk ourselves. Kiln's drawing
+  exists, and it already has the view in which the front hides the back, and smoothing between
+  voxels.
+- **What it would cost:** the 3D view would then need the newer browser, with no way back to
+  the Qt5 window. We would depend on a young project with one author. Two ways of drawing
+  would live in one page, with contrast, colour, time and the position of the view passed from
+  one to the other. Kiln shows at most four channels, and has nothing for a run that is still
+  being acquired. And whatever the flat view and the 3D view both show would be loaded twice.
+- **What nobody knows:** how Kiln looks and runs on mesoSPIM data. The first look of section 8
+  includes it for that reason.
+
+The plan stays with WebGL 2 inside the engine, because that works in every window mesoSPIM
+might have. If the browser question is settled in favour of a current one, and Kiln convinces
+you on real data, this second route deserves a trial before step 2 is built.
+
 ## 7. The design
 
 This section says how the method fits into the engine. It rests on reading the engine's code,
