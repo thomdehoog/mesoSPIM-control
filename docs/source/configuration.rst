@@ -444,6 +444,17 @@ in finer detail, or lower when another program needs the card. Keep
 ``gpu_memory_MB`` well below the memory the graphics card has, and leave room
 in the computer's memory for the camera and the file writer.
 
+Two more entries switch on a newer way of drawing the 3D view, which is still
+on trial (see "Trying the new drawing of the 3D view" in
+:doc:`Volume Viewer <volume_viewer>`). Without them the viewer is as it was.
+
+.. code-block:: python
+
+   volume_viewer = {
+       'block_drawing': True,      # offer the new drawing of the 3D view, and start with it
+       'block_memory_MB': 1024,    # how much of the graphics card its store may fill
+   }
+
 stages / zoom / ETL
 ~~~~~~~~~~~~~~~~~~~~
 

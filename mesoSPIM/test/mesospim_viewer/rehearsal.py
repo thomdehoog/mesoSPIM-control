@@ -130,7 +130,7 @@ COUNT = """(() => {
 
 
 class Rehearsal:
-    def __init__(self, folder: Path, tiles: int) -> None:
+    def __init__(self, folder: Path, tiles: int, viewer=None) -> None:
         from mesoSPIM.src.mesospim_viewer.viewer import _qt
         from mesoSPIM.src.mesospim_viewer.window import make_window_class
 
@@ -147,7 +147,9 @@ class Rehearsal:
         logging.getLogger().addHandler(handler)
         self.data = folder / "data"
         self.data.mkdir(parents=True)
-        self.window = make_window_class()(self.data)
+        # A rehearsal of something that is still on trial brings a viewer of its own,
+        # with the trial switched on. Without one the window makes its usual viewer.
+        self.window = make_window_class()(self.data, viewer=viewer)
         self.window.resize(1280, 820)
         self.window.show()
 
@@ -262,13 +264,11 @@ class Rehearsal:
         return ok, "compressed OME-Zarr 0.5 from the microscope's writer is drawn, " + " and ".join(
             f"with {name}" if lit > 100 else f"NOT with {name}" for name, lit in found)
 
-    def a_live_run(self):
-        from . import realistic
-
-        why = realistic.writer_available()
-        if why:
-            return False, why
-        window, seen = self.window, {"first": None, "lit": None, "live": 0}
+    def camera(self, seen: dict):
+        """What stands in for the camera: it tells the window about every stack and
+        every frame, as mesoSPIM does during a run. ``seen["first"]`` becomes the time
+        of the first frame."""
+        window = self.window
 
         def camera(what: str, *said) -> None:
             if what == "begin":
@@ -281,6 +281,16 @@ class Rehearsal:
             elif what == "finished":
                 window.end_run()
 
+        return camera
+
+    def a_live_run(self):
+        from . import realistic
+
+        why = realistic.writer_available()
+        if why:
+            return False, why
+        seen = {"first": None, "lit": None, "live": 0}
+        camera = self.camera(seen)
         problems: list[str] = []
 
         def acquire() -> None:
@@ -387,10 +397,11 @@ class Rehearsal:
         self.click("#fit")
         return ok, "a click on a cell of the map took the view to that tile and marked it" if ok else f"the view did not go to the tile (x {before} -> {after})"
 
-    def a_large_acquisition(self):
+    def write_large(self, count: int) -> int:
+        """Writes the acquisition "large": ``count`` copies of one small tile, laid out
+        in a square, as if it had been saved last week. Says how many tiles lie in a row."""
         from .stores import age
 
-        count = self.many
         across = int(np.ceil(np.sqrt(count)))
         acquisition = self.data / "large.ome.zarr"
         acquisition.mkdir()
@@ -404,6 +415,11 @@ class Rehearsal:
                 dataset["coordinateTransformations"][1]["translation"] = [0.0, 0.0, 0.0, (tile // across) * 144.0, (tile % across) * 144.0]
             (path / ".zattrs").write_text(json.dumps(attributes))
         age(acquisition, 7 * 24 * 3600)   # as if it were from last week
+        return across
+
+    def a_large_acquisition(self):
+        count = self.many
+        across = self.write_large(count)
         began = time.monotonic()
         self.until(self.state, lambda s: "large" in s.get("listed", []), 60)
         self.show_only("large")

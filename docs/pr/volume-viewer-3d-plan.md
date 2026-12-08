@@ -1,7 +1,17 @@
 # The Volume Viewer: a plan for a better 3D view
 
 Written on 2026-12-08, against the Data viewer branch `data-viewer-py312` as it stood at commit
-`105c4ac`. Nothing in this file is built. It is a plan to be argued with.
+`105c4ac`. It is a plan to be argued with.
+
+**Where it stands.** A first version of the new drawing has since been built on this branch,
+as a trial that is switched off unless it is asked for. It draws the right picture in the
+tests, also in the window mesoSPIM uses, but it was built on a computer without a graphics
+card, so nothing is known yet about its speed or about how it looks on a real, large
+acquisition. Section 12 says what was built, what was found on the way and what differs from
+the plan. The next step is on the microscope computer, and
+[`BLOCKS_CHECK.md`](../../mesoSPIM/test/mesospim_viewer/BLOCKS_CHECK.md) is the page for it.
+The sections before section 12 are the plan as it was written, and still say "nothing is
+built" where that was true at the time.
 
 This plan was drafted by Claude, an AI assistant, in conversation with the developer of this
 fork of mesoSPIM. Where the text says "I", it is the assistant speaking; "you" is that
@@ -1212,6 +1222,136 @@ visits. The others do not hold anything up.
 condition for starting, and the plan now treats it so. And filling the store in the
 background while the flat view shows is marked as optional; under "don't overfit" I would
 leave it out until the simple version has been seen.
+
+## 12. What was built, and what was found
+
+This section was added after the plan, when a first version of the new drawing had been
+built. In the window the new drawing is called **Blocks**, and today's drawing **Standard**.
+
+### What there is now
+
+The new drawing is a trial. It is off unless the configuration asks for it
+(`volume_viewer = {'block_drawing': True}`), and today's drawing is untouched. When it is on,
+the 3D card has a row **Drawing** to switch between the two on the same view, a line that
+says what the store holds, and a row **Speed** with a button that measures both drawings.
+
+Step by step, against section 8:
+
+| Step | What the plan asked for | Where it stands |
+| --- | --- | --- |
+| 0 | A probe on the microscope computer, and today's numbers | Not done as written. Instead the viewer itself can measure both drawings (the **Measure** button), and a rehearsal runs the whole trial in the real window. The numbers have to come from the microscope computer. |
+| 1 | One tile, one channel, one copy, "Max" | Built. A made-up tile whose every square has a known brightness is drawn as it is known to look. |
+| 2 | Detail by distance, and never a hole | Built. Each part of a tile takes the copy that fits its distance; what has not arrived is drawn from the tile's small copy. |
+| 3 | A store of fixed size | Built. The store is one 3D texture of a fixed size; the block not looked at for the longest time makes room; a full store draws everything a notch coarser and says so. |
+| 4 | "Blend" | Built. Even across the border between a fine and a coarse part of a tile. |
+| 5 | Several tiles and several channels | Built. All share one store. Tested with 16 tiles in two channels and a store of eight blocks, and tried with 144 tiles in two channels. |
+| 6 | The pointer, the double-click and Auto contrast | Built. Pointing names the same place as in today's drawing, and the contrast panel gets its histogram from the blocks. |
+| 7 | Quick switching between the flat view and 3D | Partly. The blocks are cut from the chunks the engine has already loaded for the flat view, and a tile asks for its small copy only when it is in the picture. How long the first picture takes on a large acquisition is not known. |
+| 8 | Time, and a run that is being acquired | Built. Another time point replaces the picture without a dark moment. The tile that is being acquired stays with today's drawing while it grows; a finished tile changes over to blocks. |
+| beside | A small table from the writer | Not built, and so far not needed. Python makes each tile's small copy on request from the coarsest copy on disk (`coarse.py`). |
+| 9 | The controls and what they say | Built: the rows **Drawing** and **Speed**, and the line that says how full the store is. |
+| 10 | The whole thing on the microscope computer | Still to do. |
+
+The tests are in `mesoSPIM/test/mesospim_viewer/test_blocks.py`. Most of them draw a picture
+in a browser without a graphics card and read the pixels back.
+
+### What could be checked without the microscope, and what could not
+
+Checked here:
+
+- The picture is right: a made-up tile is drawn square by square as it is known to look, and
+  four tiles in two channels look as today's drawing shows them, within a few per cent.
+- The trial also runs in the window mesoSPIM uses. The Qt window with its old browser was
+  installed on the development machine (it reports Chromium 87, where the Windows PC has 83),
+  with drawing done in software. There the rehearsal of the block drawing passes every step: a
+  tile from the microscope's own writer is drawn from blocks, the two drawings are 2 % apart in
+  "Max" and in "Blend", and a run that is followed in 3D ends up drawn from blocks.
+
+Not checked, because it needs a graphics card or real data:
+
+- **Speed.** Nothing measured here says anything about it.
+- **A real, large acquisition.** The largest thing drawn here was a few hundred megabytes.
+- **Windows**, and the graphics card's own driver.
+
+### What was found on the way
+
+- **A coarse copy lies half a coarse voxel off.** The files give every copy of a tile the same
+  position, and the microscope's writer does the same. A coarse copy is therefore drawn about
+  half of one of its voxels away from the voxels it was averaged from. Today's drawing has
+  the same shift. It is small, but it is why two pictures from different copies can never
+  match exactly, and it could be put right in the writer.
+- **The two drawings choose copies differently.** At the same **Detail**, today's drawing
+  takes one copy for a whole tile. The block drawing asks, for each side of a voxel, how
+  large it comes out on the screen, and is usually sharper across the picture. The two are
+  therefore not pixel for pixel alike.
+- **How finely a line of sight is walked matters more than expected.** Walking in steps of one
+  voxel, the picture was 7 % from the engine's. With half a voxel it is 3.5 %, and with a
+  quarter 2 %. A picture at rest is now walked in half-voxel steps, and a picture in motion in
+  whole ones.
+- **A specimen never seen in the flat view is dark in 3D**, in both drawings. The viewer
+  measures the contrast on the flat view only. This is how it was before; it is noted here
+  because it looks like a fault of the new drawing when it is met first.
+- **The small copy of a tile takes Python 6 to 17 milliseconds**, on the test tiles. It is
+  made from the coarsest copy on disk. The microscope's present writer goes on making copies
+  until the camera image is about 16 pixels across, so for its tiles the coarsest copy is
+  tiny and quick to read. The other side of that: a tile's small copy is then only about 16
+  voxels across, which is a very coarse stand-in. It is on the screen only until finer blocks
+  have arrived, and on a local disk that should be a fraction of a second. If the first
+  picture looks too coarse for too long on real data, the small copy can be made from a
+  larger copy instead, at the price of a little more reading for each tile.
+- **Every tile in the picture needs a slot in the store.** With more tiles in view than
+  slots, the rest are drawn today's way, and the card says how many. Small copies of tiles
+  that have left the view make room for the ones that are in it. Seen from far away, the
+  overview picture stands in for the tiles as it does today, and then nothing is drawn from
+  blocks at all.
+- **A first hint about speed, from drawing in software.** Without a graphics card the
+  processor does the drawing, very slowly, so the numbers themselves mean little. Their
+  ratio is still worth noting. With twelve small tiles in two channels, one picture at rest
+  took the block drawing about 0.3 seconds and today's drawing about 0.6 seconds when the
+  tiles were seen whole. Zoomed in on one of them it took the block drawing about 1.3 seconds
+  and today's drawing about 25 seconds. The block drawing leaves out the tiles that are out
+  of view; why today's drawing is that slow in this view was not looked into. A graphics card
+  works differently from a processor, and the ratio there may be another.
+- **The work the page does for each picture is small.** With 288 tiles and channels, choosing
+  the blocks took a few milliseconds for a picture. The drawing itself could not be timed
+  here.
+- **A finished stack of a time lapse must not be held back.** Each tile of the library has a
+  guard that keeps unfinished files from being read. The small copy first asked the guard
+  about the whole tile and was refused for good; it now asks about the stack it wants.
+
+### What differs from the plan
+
+- **No probe page.** The plan wanted a test page on the microscope computer before anything
+  was built, to see whether the speed with many channels is enough. You asked for everything
+  to be built first and tried on the microscope afterwards, so the real drawing takes the
+  place of the probe, and the measurement is built into the viewer.
+- **Blocks are cut from the engine's chunks**, on the page, and not loaded by a loader of our
+  own. The engine keeps reading every kind of store, limiting requests and forgetting old
+  chunks, as section 7 wanted.
+- **The small copy of a tile can be given up.** The plan held it for as long as the tile is
+  shown. With hundreds of tiles that would fill the store with small copies alone, so a small
+  copy is held only while its tile is in the picture.
+- **The histogram is counted from the blocks in the store**, a sample of them, and not from a
+  pass over the picture.
+
+### Known limits of the trial
+
+- After zooming out, the picture can be blurred for a moment while coarser blocks are loaded.
+- "Min" stays with today's drawing.
+- In "Blend", a tile left to today's drawing can differ in brightness from its neighbours
+  drawn from blocks.
+- The lookup tables take memory of their own, beside the store. For the largest tiles this
+  has not been measured.
+- Everything about speed.
+
+### What comes next
+
+The trial on the microscope computer. `BLOCKS_CHECK.md` in `mesoSPIM/test/mesospim_viewer`
+lists what to bring and what to look at, and
+`python -m mesoSPIM.test.mesospim_viewer.blocks_rehearsal --data <an acquisition>` does most of
+the measuring by itself and writes a report. What comes back decides between three ways on:
+the new drawing becomes the default, it is made quicker first, or the alternative of section
+9 is taken up again. The questions of section 11 are still open.
 
 ## Sources
 

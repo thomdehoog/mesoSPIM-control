@@ -366,6 +366,54 @@ The new limits apply the next time the Volume Viewer is opened. If an entry is
 not a positive number, mesoSPIM's log says so and the viewer chooses for it.
 To go back to the small limits that are safe anywhere, write 1000 and 2000.
 
+Trying the new drawing of the 3D view
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The 3D view draws each tile from one copy of its image: the whole tile sharp,
+or the whole tile coarse. A second way of drawing is built in and is **on
+trial**. It draws the parts of the specimen near the eye finely and the parts
+far away coarsely, from a store of fixed size on the graphics card. In the
+window it is called **Blocks**, after the small cubes of the image it works
+with.
+
+It is off unless you ask for it. To try it, add ``block_drawing`` to the
+``volume_viewer`` section of the configuration file (make the section if you
+have none):
+
+.. code-block:: python
+
+   volume_viewer = {
+       'block_drawing': True,       # offer the new drawing, and start with it
+       'block_memory_MB': 1024,     # how much of the graphics card its store may fill
+   }
+
+``block_memory_MB`` may be left out; the store then takes 1024 MB. It comes on
+top of ``gpu_memory_MB``, so keep the two together well below what the
+graphics card has.
+
+The next time the Volume Viewer is opened, the 3D card has two more rows:
+
+* **Drawing**, with the buttons **Standard** and **Blocks**. A click changes
+  the drawing at once, so the two can be compared on the same view. The line
+  under it says how full the store is, whether parts of the picture are still
+  on their way, and whether a full store made the picture coarser.
+* **Speed**, with the button **Measure**. It turns the specimen for a few
+  seconds in each drawing and writes how many pictures a second each one
+  reached, how long one picture takes, and how long the picture needs to be
+  complete after letting go. Fifteen pictures a second or more feels smooth.
+  The view is put back afterwards.
+
+Some things are always drawn the standard way: the **Min** projection, the
+tile of a run while it is still being acquired, and any tile for which the
+store has no room left. The line under **Drawing** says how many tiles that
+is.
+
+Whether the new drawing is quicker depends on the graphics card and on the
+specimen, and can only be found out on the microscope PC.
+``mesoSPIM/test/mesospim_viewer/BLOCKS_CHECK.md`` is a one-page guide to that
+trial. To go back, remove ``block_drawing`` from the configuration; the viewer
+is then exactly as it was.
+
 Checks that need the microscope PC
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

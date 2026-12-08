@@ -8,11 +8,19 @@ shows, one very small copy of the whole tile: at most 64 voxels along each
 side, about half a megabyte. This module makes that copy.
 
 It is made here, in Python, and not by the page, for a practical reason. The
-smallest copy that the microscope's writer saves is still a few hundred voxels
-across and is cut into many chunks. The page would have to ask for each chunk
-on its own, and with hundreds of tiles that is many thousands of requests
-before the first complete picture. Here the smallest copy is read in one go
-from the disk, averaged down, and handed over in one answer.
+smallest copy that a store holds can still be much larger than one block and
+is cut into many chunks: a deep stack keeps hundreds of planes in its smallest
+copy, and stores from other programs, or from earlier versions of the
+microscope's writer, stop at a copy a few hundred voxels across. The page would
+have to ask for each chunk on its own, and with hundreds of tiles that is many
+thousands of requests before the first complete picture. Here the smallest
+copy is read in one go from the disk, averaged down where it is too large, and
+handed over in one answer.
+
+The microscope's present writer goes on making copies until the camera image
+is about 16 pixels across. The small block of such a tile is therefore only
+that large across, which is very coarse. It is on the screen only until finer
+blocks have arrived.
 
 Averaging is used because the writer's own smaller copies are averages too, so
 the small block looks like one more step of the same pyramid.

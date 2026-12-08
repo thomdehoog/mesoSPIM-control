@@ -348,6 +348,75 @@ acquiring in one of these formats is not listed from disk while it runs, since
 its files cannot be read yet; when it ends it is opened from them and the
 frames kept in memory are let go (`Library._open_from_files`).
 
+## The 3D view drawn from blocks (on trial)
+
+The 3D view draws each tile from one copy of its image at a time: the whole
+tile sharp, or the whole tile coarse. For a large specimen seen in perspective
+that is wasteful both ways. The part close to the eye wants the sharp copy,
+and the part far away would look the same from a coarse one.
+
+A second way of drawing is built in, and is **on trial**. It is off unless it
+is asked for, and the standard drawing is untouched. It is called **Blocks**
+in the window, because it works with small cubes of the image, 64 voxels along
+each side:
+
+- For each part of a tile it takes the copy whose voxels come out about as
+  large on the screen as the **Detail** setting asks for. Near parts come from
+  fine copies and far parts from coarse ones, within one tile.
+- All blocks live in one **store** of a fixed size on the graphics card, shared
+  by every tile and channel. When the store is full, the block that has not
+  been looked at for the longest time makes room. The picture can therefore
+  never ask for more memory than it was given.
+- Every tile also has one very small copy of itself, which Python makes from
+  the coarsest copy on disk. Whatever has not arrived yet is drawn from that,
+  so a place can be blurry for a moment but never has a hole.
+
+It is switched on with `Viewer(block_drawing=True)`, and `block_memory_mb`
+says how much of the graphics card the store may fill (1024 MB when left out).
+In mesoSPIM the same two are entries of the `volume_viewer` section of the
+configuration file, `'block_drawing': True` and `'block_memory_MB'`. For a
+quick look in a browser, add `?blocks=1` to the page's address.
+
+When it is on, the 3D card has two more rows. **Drawing** switches between
+**Standard** and **Blocks** on the same view, and the line under it says how
+full the store is, whether blocks are still on their way, and how many tiles
+are left to the standard drawing. **Speed** has a button, **Measure**, that
+turns the specimen for a few seconds in each drawing and says how many
+pictures a second each one reached on this computer.
+
+What the block drawing leaves to the standard drawing, on purpose:
+
+- the **Min** projection;
+- the tile of a run while it is still being acquired, because its file is
+  still growing;
+- a tile it does not understand, for example one whose channel has a drawing
+  rule of its own;
+- any tile for which the store has no room left. A tile needs at least one
+  slot. Seen from far away the overview picture stands in for the tiles, as it
+  does for the standard drawing.
+
+Known limits of the trial:
+
+- Whether it is quicker than the standard drawing is not known yet. It was
+  built on a computer without a graphics card, where only the correctness of
+  the picture can be tested. `test/mesospim_viewer/BLOCKS_CHECK.md` is the
+  page for finding out on the microscope PC, and
+  `python -m mesoSPIM.test.mesospim_viewer.blocks_rehearsal` does most of it by
+  itself.
+- After zooming out, the picture can be blurred for a moment while coarser
+  blocks are loaded again.
+- The two drawings do not choose the copy of a part in the same way, so their
+  pictures differ by a few per cent in brightness.
+- In **Blend**, a tile left to the standard drawing can differ in brightness
+  from its neighbours drawn from blocks.
+
+The code is in `source/src/engine/blocks.js` (the store, the lookup tables and
+the program that runs on the graphics card), `blocks_geometry.js` (the sums:
+which copy for which part), `worker_blocks.js` (cutting blocks out of the
+chunks the engine has loaded), `coarse.py` (the small copy of a tile) and
+`source/src/measure.js` (the measurement). The plan behind it, and what was
+found while building it, is in `docs/pr/volume-viewer-3d-plan.md`.
+
 ## Known limits
 
 - **Nothing is stitched.** Tiles are placed by the position in their own
@@ -523,3 +592,20 @@ browser is found (`MESOSPIM_VIEWER_CHROMIUM` names one). The Qt window itself
 is only driven with `MESOSPIM_VIEWER_QT_TESTS=1` on a machine with OpenGL:
 QtWebEngine aborts the process, rather than raising, where it cannot create a
 context.
+
+The window can also be tried on a Linux machine that has no screen and no
+graphics card, with a pretend screen (`xvfb`) and drawing done by the
+processor. The two rehearsals run this way:
+
+```
+export QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --ignore-gpu-blocklist"
+xvfb-run -a -s "-screen 0 1400x900x24" python -m mesoSPIM.test.mesospim_viewer.rehearsal --tiles 12
+xvfb-run -a -s "-screen 0 1400x900x24" python -m mesoSPIM.test.mesospim_viewer.blocks_rehearsal --size 256 --planes 128 --tiles 12 --seconds 2
+```
+
+Besides PyQtWebEngine this needs a few system libraries that Qt's screen
+support loads (on Ubuntu: `libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0`). It
+shows that the page works in the window's own, older browser. It says nothing
+about speed: a picture that a graphics card draws in milliseconds can take the
+processor seconds.
