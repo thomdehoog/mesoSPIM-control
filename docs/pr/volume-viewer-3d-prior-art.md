@@ -3,6 +3,11 @@
 Written on 2026-12-08, for the plan in [`volume-viewer-3d-plan.md`](volume-viewer-3d-plan.md).
 Nothing in this file is built.
 
+A note on when this was written. During the survey the plan had another viewer, Kiln, in the
+3D panel beside Neuroglancer, and the lines "Where we stand" below compare each idea with
+Kiln and BigVolumeViewer for that reason. The plan has since gone back to building the method
+inside Neuroglancer. The ideas apply all the same; the last section says how.
+
 The question behind it came from you: before we build or adopt anything, which ideas have
 others already worked out for showing a volume that does not fit into memory? We are happy to
 write our own code, but not to find out again what is already known.
@@ -59,10 +64,9 @@ what the field settled on about ten years ago.
 
 **The most useful single finding is a third viewer of this kind.** The Vitessce project, a
 viewer for tissue data that runs in the web browser, has an "accelerated 3D view" built on
-exactly this base **[read]**. It is described in the section on open-source viewers below, and
-it matters for the plan in two ways: it is a second candidate for the 3D panel beside Kiln,
-and it is written for the older graphics interface, WebGL 2, which the plan's fallback route
-would also use.
+exactly this base **[read]**. It is described in the section on open-source viewers below. It
+matters for the plan because it is written for the older graphics interface, WebGL 2, which
+Neuroglancer uses and which the plan's own drawing will use.
 
 One number from the literature is useful for us. The Residency Octree paper measured this
 method in a web browser, with WebGPU, on a GeForce GTX 1080, which is the smaller sister of
