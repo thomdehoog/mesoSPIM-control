@@ -131,7 +131,7 @@ def store_said(status: dict) -> str:
     if by_copy:
         parts.append(f"blocks: {by_copy} (copy 0 is the full image)")
     if status.get("coarser"):
-        parts.append(f"drawn {status['coarser']} notch(es) coarser because the store is full")
+        parts.append(f"drawn {status['coarser']} notch(es) coarser because the view asks for more than the store holds")
     return "; ".join(parts)
 
 
@@ -204,6 +204,14 @@ class BlocksRehearsal(Rehearsal):
         if standard.size == 0 or standard.size != blocks.size or standard.mean() <= 0:
             return float("inf"), 0
         return float(np.abs(blocks - standard).mean() / standard.mean()), int((standard > 8).sum())
+
+    def compared(self, where: str) -> str:
+        """The two drawings' pictures compared on the view as it stands, in a few words."""
+        apart, patches = self.apart()
+        if patches < 4:
+            # The middle of a specimen can be empty, and two dark pictures say nothing.
+            return f"{where} the picture is dark, so there is nothing to compare"
+        return f"{where} they are {apart:.0%} apart over {patches} lit patches"
 
     def measure(self, said: str) -> dict:
         """Measures both drawings on the view as it stands, and keeps the report."""
@@ -388,16 +396,17 @@ class BlocksRehearsal(Rehearsal):
             return False, f"the graphics card did not take the block drawing's program: {whole['problem']}"
         lit = self.until(self.lit, lambda n: n > 200, 120)
         reading = self.js(READING) or ""
+        compared = [self.compared("seen whole")]
         self.measure(f"{path.name}, seen whole")
         self.js(f"{ZOOM}(8)")
         near = self.complete(600).get("status") or {}
+        compared.append(self.compared("zoomed in"))
         self.measure(f"{path.name}, zoomed in 8 times")
-        apart, patches = self.apart()
         self.js(f"{ZOOM}({1 / 8})")
         refused = "; ".join(f"{count} tiles: {why}" for why, count in (near.get("refused") or {}).items())
         ok = lit > 200 and (whole.get("drawn", {}).get("blocks", 0) > 0 or near.get("drawn", {}).get("blocks", 0) > 0)
-        return ok, (f"seen whole: {store_said(whole)} (the card reads: {reading!r}). Zoomed in 8 times: {store_said(near)}; "
-                    f"there the two drawings are {apart:.0%} apart over {patches} lit patches."
+        return ok, (f"seen whole: {store_said(whole)} (the card reads: {reading!r}). Zoomed in 8 times: {store_said(near)}. "
+                    f"The two drawings compared: {'; '.join(compared)}."
                     + (f" Left to the standard drawing: {refused}." if refused else ""))
 
     def closing(self):
