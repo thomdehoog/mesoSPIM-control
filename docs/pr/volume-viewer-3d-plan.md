@@ -13,6 +13,14 @@ inside the engine.** This file is now the plan for that. The earlier text is kep
 history of this branch (commit `56407b0`), and section 6 says briefly why its route was set
 aside.
 
+**Where things stand at the end of 2026-12-08.** It was decided that mesoSPIM will get a
+current browser under the viewer, by Qt6 or by pywebview. That removes the old browser as a
+limit, and it makes WebGPU a real choice. The route in this file (our own block store inside
+the engine, in WebGL 2) is therefore being weighed again against two others: Kiln as the 3D
+panel beside the engine's flat view, and Kiln for 3D with a flat view of our own and without
+the engine. No decision has been taken. Until one is, sections 6 to 8 describe the route as it
+was decided earlier the same day, and section 6 ends with the route that is kept open.
+
 Added on 2026-12-08: a move of mesoSPIM to Qt6 is being considered. Section 10 says what that
 would change for this plan; in short, it removes the plan's largest unknown and does not
 change the route.
@@ -698,6 +706,9 @@ The new drawing makes these possible. Each would be a plan of its own.
 
 ### What is decided (2026-12-08)
 
+- **mesoSPIM will get a current browser under the viewer**, by a move to Qt6 or by pywebview.
+  Which of the two is not settled. Decided after the route below; see the note at the top of
+  this file.
 - **The route is the method of Kiln and BigVolumeViewer, built inside the engine**, taken
   directly and not as a second stage (section 6).
 - **Both kinds of terabyte have to work**: one large specimen without time points, and a run
