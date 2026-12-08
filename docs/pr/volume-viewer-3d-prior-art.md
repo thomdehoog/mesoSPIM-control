@@ -404,8 +404,14 @@ One thing does change. **There are now two candidates for the 3D panel, not one.
 | Made to be built into another page | yes | no, it is a part of Vitessce |
 | Who maintains it | one author | the Vitessce project, which has several |
 
-Neither has been seen with mesoSPIM data. The first look of the plan therefore shows you both,
-and the choice is made by what you see. Vitessce's code is also the natural starting point for
+**Added after the survey, on 2026-12-08:** you decided that the values stay 16-bit, that more
+than four channels are wanted at once, and that a minimum projection is not required. As the
+two stand, that speaks for Kiln, with its limit of four channels raised: Vitessce's view would
+need its block store changed from 8 to 16 bits, which doubles its memory and touches all of
+its drawing code.
+
+Neither has been seen with mesoSPIM data. The first look of the plan therefore still shows you
+both, and you may find that 8 bits look better than expected. Vitessce's code is also the natural starting point for
 the plan's fallback, our own block store in WebGL 2, which would then not start from nothing.
 
 The survey adds these further points, which are worked into the plan:

@@ -127,14 +127,18 @@ change in how the 3D picture is made.
    the window never goes blank.
 3. **Never a hole.** While a fine block loads, the coarser one is shown in its place.
 4. **It stays smooth while you turn the specimen**, as it does now.
-5. **"Max" and "Blend" both work properly**, as decided on 2026-12-08.
-6. **Everything that works today keeps working, and stays the engine's**: the flat view,
+5. **"Max" and "Blend" both work properly**, as decided on 2026-12-08. A minimum projection
+   is not required; you are not sure it is needed.
+6. **The values stay 16-bit**, so that the contrast range can be set freely in the viewer on
+   the full range the camera gives.
+7. **More than four channels can be shown at once.**
+8. **Everything that works today keeps working, and stays the engine's**: the flat view,
    several tiles, several channels, contrast and colour, time points, a run that is being
    acquired, the overview for many tiles, and the double-click that tells mesoSPIM where to
    move.
-7. **One window and one set of controls.** The 3D panel looks and behaves like a part of the
+9. **One window and one set of controls.** The 3D panel looks and behaves like a part of the
    Volume Viewer, whoever draws it.
-8. **There is always a 3D view.** Where WebGPU is not available, the engine's own 3D drawing
+10. **There is always a 3D view.** Where WebGPU is not available, the engine's own 3D drawing
    is shown, as today.
 
 And what this plan does not try to do:
@@ -448,9 +452,9 @@ card says so in a sentence.
 |---|---|---|
 | Many tiles | The supplier presents them as one volume. No change to Kiln. | Step 2 |
 | More than 1,000 blocks for a channel | Raise the limit in Kiln. It is one number, but the lookup table and the store have to be checked at the larger size. | Step 3 |
-| A minimum projection | Add it to Kiln; it is the maximum projection turned round. Until then "Min" is drawn by the engine. | Step 4 |
+| A minimum projection | Not required. If "Min" is chosen in the 3D card, the engine draws it, as today. | Step 4 |
 | A view that adds everything up ("Blend" as it is today) | First see whether Kiln's view in which the front hides the back serves you better than today's "Blend". If you want both, the adding view is added to Kiln. | Step 4 |
-| More than four channels at once | The four shown first are the first four that are visible, and the 3D card says so. Whether more are needed is open (section 11). | Step 5 |
+| More than four channels at once | Required. Kiln keeps a block store for each channel and its drawing code has four places for them. The number of places is raised, which is a change in a handful of its files. | Step 5 |
 | The position under the pointer | The engine keeps drawing its own 3D picture from a coarse copy, unseen, and answers the pointer and the double-click from it as today. | Step 6 |
 | A run that is being acquired | During a run the engine's own 3D drawing is shown, as today. Kiln takes over when a stack is finished. A way to tell Kiln that data has changed can come later. | Step 7 |
 
@@ -558,7 +562,7 @@ terabyte the window stays alive however the view is moved.
 
 "Max" is Kiln's maximum projection. For "Blend" you first look at Kiln's view in which the
 front hides the back, on your own data, and decide whether it replaces today's "Blend" or
-stands beside it. "Min" is added to Kiln, or stays with the engine.
+stands beside it. "Min" is not required and stays with the engine.
 
 Check: each projection that the 3D card offers gives a picture from Kiln or, where it does
 not yet, from the engine, and the card never offers one that shows nothing.
@@ -578,10 +582,18 @@ this is the cure.
 ### Step 5. Channels, contrast and colour
 
 The contrast range, colour and visibility of every channel follow the engine's. Auto contrast
-keeps working, from the engine's own histogram. The rule for more than four channels.
+keeps working, from the engine's own histogram.
 
-Check: the existing page tests for contrast and colour pass, and a test compares what was set
-in the engine with what Kiln was told.
+More than four channels at once. Kiln's limit of four is raised, first to eight. Two things
+have to be watched. The memory is shared out among the channels that are shown: with the
+default share of 4,000 MB and 16-bit values there is room for about 7,000 blocks in all, so
+about 1,200 for each of six channels, which by the table of section 4 is enough for two
+pixels per voxel and not for one. A channel that is hidden costs nothing. And every channel
+adds to the work of each frame, so the frame rate with six or eight channels is measured.
+
+Check: the existing page tests for contrast and colour pass, a test compares what was set
+in the engine with what Kiln was told, and six channels are shown at once on the microscope
+computer with the frame rate written down.
 
 ### Step 6. The pointer and the double-click
 
@@ -783,6 +795,10 @@ Different, because of where we run:
 - **Loading with our chunks.** Every block needs eight chunks because of the extra voxel round
   it. If step 1 shows that this makes loading slow, the supplier of step 2 can put blocks
   together more cleverly than Kiln's own reader does, since it is ours.
+- **Many channels and 16 bits together cost sharpness.** Both are required, and both take
+  memory from the same share. With six channels the 3D view will be about half as sharp, in
+  each direction, as with one. The remedies are a larger share for the viewer, or hiding the
+  channels that are not being looked at.
 - **Sixteen-bit values.** Where the graphics card cannot keep whole 16-bit numbers in a form
   it can smooth, Kiln keeps them in a form that is exact up to 4,096 and slightly rounded
   above. That does not show in a picture. The value under the pointer does not come from Kiln,
@@ -836,6 +852,12 @@ Different, because of where we run:
   from far away; it would first have to be given its copies.
 - **The microscope computer is the place where data is looked at**, for now. A viewer for
   other computers would be welcome later.
+- **The values stay 16-bit, and more than four channels can be shown at once.** This decides
+  between the two candidates for the 3D panel as they stand: Vitessce's view keeps its data in
+  8 bits, so Kiln is the one to try first, with its limit of four channels raised. Vitessce's
+  view stays worth a look, and its code stays the starting point for the fallback.
+- **A minimum projection is not required.** You are not sure it is needed. Where the 3D card
+  offers "Min", the engine draws it.
 - **"Max" and "Blend" both have to work properly.** With Kiln, what "Blend" should be is a
   question again, and step 4 puts it to you with a picture.
 - **A graphics card is required for a smooth 3D view.** The viewer will say so plainly when it
@@ -909,9 +931,9 @@ is enough for the first look and for step 1.
    Kiln brings a fourth: a view in which the front hides the back, like a solid object. It
    has no view that adds everything up. Step 4 shows you both kinds on your own data before
    anything is decided.
-3. **How large is a tile, and how many tiles and channels** does a large specimen have? The
-   pretend dataset should be shaped like a real one, and more than four channels at once would
-   need an answer for Kiln.
+3. **How large is a tile, how many tiles, and how many channels at once?** The pretend dataset
+   should be shaped like a real one. For channels the plan assumes up to eight at once; say if
+   it should be more, because the memory for each channel shrinks as their number grows.
 4. **Does such data lie on a local disk or on a network drive** when it is looked at?
 5. **Which figures should "good enough" use?** Section 8 proposes 15 frames per second while
    turning and 2 seconds until sharp. They are yours to set.
