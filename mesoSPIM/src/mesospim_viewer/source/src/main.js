@@ -123,6 +123,8 @@ function buildViewer(ui) {
   tune(viewer, native, ui);
   if (ui.blocks?.megabytes > 0) blocks.setMemory(ui.blocks.megabytes);
   blocks.setEnabled(Boolean(ui.blocks?.on));
+  // The 3D card shows its "Drawing" row only when the trial was asked for.
+  blocks.offered = ui.blocks !== undefined;
   window.viewer = viewer;
   return viewer;
 }

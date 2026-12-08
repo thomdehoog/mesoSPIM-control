@@ -655,6 +655,8 @@ function rangeOf(voxels) {
 class Blocks {
   constructor() {
     this.enabled = false;
+    // Whether the operator is offered the choice between the two drawings.
+    this.offered = false;
     this.megabytes = 1024;
     this.pixels = 2;
     // How long a step along the line of sight is for a picture at rest, in voxels
@@ -806,7 +808,7 @@ class Blocks {
       }
       layer.mesospimBlockTile = null;
       layer.mesospimBlockWhy = why.reason;
-      this.notUnderstood.set(layer, why.reason);
+      if (!why.expected) this.notUnderstood.set(layer, why.reason);
       return null;
     }
     const signature = geometry.copies.map((copy) => `${copy.source.source.rpcId}:${copy.scale}:${copy.shift}:${copy.voxels}`).join("|");
@@ -859,7 +861,11 @@ class Blocks {
     if (dataType !== DataType.UINT8 && dataType !== DataType.UINT16) return refuse("its values are not whole numbers of 8 or 16 bits");
     const url = scales[0].source?.parameters?.url;
     // Previews of the tile being recorded and the overview picture stay with the engine.
-    if (typeof url !== "string" || !/\/data\/[^/.|]+/.test(url)) return refuse("it is not a saved tile");
+    if (typeof url !== "string" || !/\/data\/[^/.|]+/.test(url)) {
+      // Nothing the operator needs to hear about: these are always the engine's.
+      why.expected = true;
+      return refuse("it is not a saved tile");
+    }
     return describeTile(scales, why);
   }
 
@@ -1557,6 +1563,7 @@ class Blocks {
     return {
       enabled: this.enabled,
       megabytes: store ? store.megabytes : 0,
+      usedMegabytes: store ? ((store.slots - store.free.length) * BLOCK_BYTES) / (1024 * 1024) : 0,
       slots: store ? store.slots : 0,
       room: store ? store.room : 0,
       grid: store ? store.grid.slice() : [0, 0, 0],

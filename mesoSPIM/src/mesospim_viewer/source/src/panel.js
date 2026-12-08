@@ -499,6 +499,29 @@ function labelled(text, control, reading) {
   return row;
 }
 
+/**
+ * What the 3D card says about the drawing from blocks, in a line: how full the
+ * store on the graphics card is, whether blocks are still on their way, and
+ * anything the operator should know to judge the picture. `title` holds the
+ * longer explanation shown when the pointer rests on the line.
+ */
+export function blocksSaid(status) {
+  const parts = [`${Math.round(status.usedMegabytes)} of ${Math.round(status.megabytes)} MB in use`];
+  const notes = ["The store on the graphics card has a fixed size. Blocks that are no longer looked at make room for new ones."];
+  if (status.drawn.waiting > 0) parts.push(`${status.drawn.waiting} ${status.drawn.waiting === 1 ? "tile" : "tiles"} still to come`);
+  if (status.missing > 0) parts.push(`${status.missing} ${status.missing === 1 ? "block" : "blocks"} on the way`);
+  if (status.coarser > 0) {
+    parts.push("drawn coarser: the store is full");
+    notes.push("What is in view does not fit the store at the Detail chosen, so everything is drawn from coarser copies. A larger store (block_memory_MB), a lower Detail or zooming in helps.");
+  }
+  if (status.drawn.engine > 0) {
+    parts.push(`${status.drawn.engine} ${status.drawn.engine === 1 ? "tile" : "tiles"} drawn the standard way`);
+    for (const [reason, count] of Object.entries(status.refused)) notes.push(`${count} drawn the standard way because ${reason}.`);
+  }
+  if (status.problem) notes.push(`The drawing program could not be made for a channel: ${status.problem}`);
+  return { text: parts.join(" · "), title: notes.join("\n") };
+}
+
 function volumeCard(viewer, fit) {
   const card = element("section", "card volume");
   card.appendChild(element("h2", null, "3D view"));
@@ -576,7 +599,41 @@ function volumeCard(viewer, fit) {
   });
   card.appendChild(labelled("Show plane", slices));
 
+  // On trial: the 3D view drawn from blocks. The row is there only when the viewer
+  // was started with the trial switched on, and lets the operator go back and
+  // forth between the two drawings to compare them on the same specimen.
+  const drawings = element("div", "segmented");
+  const drawingButtons = new Map();
+  for (const [name, label, title] of [
+    ["standard", "Standard", "The 3D view as it has always been drawn: each tile from one copy of the image"],
+    ["blocks", "Blocks", "On trial: near parts of the specimen are drawn finely and far parts coarsely, from a store of fixed size on the graphics card"],
+  ]) {
+    const button = textButton(label, null, title);
+    button.dataset.drawing = name;
+    button.addEventListener("click", () => {
+      blocks.setEnabled(name === "blocks");
+      reflect();
+    });
+    drawingButtons.set(name, button);
+    drawings.appendChild(button);
+  }
+  const drawingRow = labelled("Drawing", drawings);
+  drawingRow.classList.add("drawing");
+  card.appendChild(drawingRow);
+  const blocksReading = element("p", "hint blocks-reading", "");
+  card.appendChild(blocksReading);
+  const readBlocks = () => {
+    drawingRow.hidden = !blocks.offered;
+    blocksReading.hidden = !blocks.offered || !blocks.enabled;
+    for (const [name, button] of drawingButtons) button.classList.toggle("on", (name === "blocks") === blocks.enabled);
+    if (blocksReading.hidden) return;
+    const said = blocksSaid(blocks.status());
+    blocksReading.textContent = said.text;
+    blocksReading.title = said.title;
+  };
+
   const reflect = () => {
+    readBlocks();
     const layers = imageLayers(viewer);
     const mode = layoutOf(viewer) === "3d" ? layers[0]?.volumeRenderingMode.toJSON() ?? volumeMode : volumeMode;
     for (const [name, button] of projections) button.classList.toggle("on", mode === name);
@@ -622,7 +679,9 @@ function volumeCard(viewer, fit) {
   window.addEventListener("resize", again);
   // The copy drawn is the engine's choice, made as it draws: read it now and then.
   setInterval(() => {
-    if (!card.hidden) detailReading.textContent = drawnVoxel(viewer);
+    if (card.hidden) return;
+    detailReading.textContent = drawnVoxel(viewer);
+    readBlocks();
   }, 500);
   const show = () => {
     card.hidden = layoutOf(viewer) !== "3d";

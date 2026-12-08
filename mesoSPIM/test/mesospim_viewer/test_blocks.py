@@ -136,9 +136,22 @@ TAKEN = """() => { let taken = 0, layers = 0;
     if (!('depthSamplesTarget' in rl)) continue; layers++; if (rl.mesospimTaken) taken++; }
   return { taken, layers }; }"""
 
-LIT = """() => { const d = window.viewer.display; d.draw(); const gl = d.gl;
-  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, p = new Uint8Array(w * h * 4);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, p);
+# The pixels of the 3D picture itself. The engine paints the contrast panel's little
+# histograms into the same canvas, so the readers below look only at the part of
+# the canvas the picture is in.
+_PICTURE_PIXELS = """
+  const d = window.viewer.display; d.draw(); const gl = d.gl, canvas = d.canvas;
+  const panel = document.querySelector('.neuroglancer-rendered-data-panel');
+  const box = panel.getBoundingClientRect(), whole = canvas.getBoundingClientRect();
+  const sx = canvas.width / whole.width, sy = canvas.height / whole.height;
+  const x0 = Math.round((box.left - whole.left) * sx), w = Math.round(box.width * sx);
+  const h = Math.round(box.height * sy), y0 = canvas.height - Math.round((box.top - whole.top) * sy) - h;
+  const p = new Uint8Array(w * h * 4);
+  gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, p);
+"""
+
+# How many pixels of the picture are lit, and the sum of their brightness.
+LIT = "() => {" + _PICTURE_PIXELS + """
   let lit = 0, sum = 0; for (let i = 0; i < p.length; i += 4) { const m = Math.max(p[i], p[i + 1], p[i + 2]); sum += m; if (m > 24) lit++; }
   return { lit, sum }; }"""
 
@@ -356,6 +369,51 @@ def test_the_min_projection_stays_with_the_engine(pages, viewers, sheet):
 
 
 @slow_without_a_graphics_card
+def test_the_operator_can_switch_between_the_two_drawings_and_read_the_store(pages, viewers, sheet):
+    path, pattern = sheet
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=64)
+    view.add(path, layer="sheet")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    # At the finest Detail both drawings take the full-detail copy of this tile, so
+    # both must show every square at its own brightness. (At a lower Detail the two
+    # choose differently: the standard drawing takes one copy for the whole tile.)
+    _set_detail(page, 4)
+    _settled(page)
+    row = page.locator(".card.volume .row.drawing")
+    assert row.is_visible()
+    assert page.locator('.card.volume button[data-drawing="blocks"]').get_attribute("class").split().count("on") == 1
+    # The line under the row says how full the store is, in megabytes.
+    reading = page.locator(".card.volume .blocks-reading")
+    until(lambda: reading.inner_text(), lambda text: "of 64 MB in use" in text, timeout_s=5)
+    # Back to the standard drawing: the engine draws the tile, and the store is given up.
+    page.click('.card.volume button[data-drawing="standard"]')
+    until(lambda: page.evaluate(TAKEN), lambda seen: seen["taken"] == 0)
+    assert not reading.is_visible()
+    pages.drawn(page, layers=1, sources=1, timeout_s=60)
+    _picture_at_rest(page)
+    _matches(page, pattern, least=200)
+    # And to the blocks again: the same picture.
+    page.click('.card.volume button[data-drawing="blocks"]')
+    until(lambda: page.evaluate(TAKEN), lambda seen: seen["taken"] == 1)
+    _settled(page)
+    _matches(page, pattern, least=200)
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
+def test_the_drawing_row_is_not_there_unless_the_trial_was_asked_for(pages, viewers, sheet):
+    view = viewers(ui="simple")
+    view.add(sheet[0], layer="sheet")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    assert page.locator(".card.volume").is_visible()
+    assert not page.locator(".card.volume .row.drawing").is_visible()
+    assert not page.locator(".card.volume .blocks-reading").is_visible()
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
 def test_an_acquisition_taken_off_the_view_gives_its_blocks_back(pages, viewers, sheet, tiles):
     view = viewers(ui="simple", block_drawing=True, block_memory_mb=96)
     view.add(sheet[0], layer="sheet")
@@ -460,9 +518,7 @@ def test_the_contrast_panel_gets_its_histogram_from_the_blocks(pages, viewers, s
 
 
 # The picture as a coarse grid: the mean brightness of every patch of 20 by 20 pixels.
-PATCHES = """() => { const d = window.viewer.display; d.draw(); const gl = d.gl;
-  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, p = new Uint8Array(w * h * 4);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, p);
+PATCHES = "() => {" + _PICTURE_PIXELS + """
   const side = 20, columns = Math.floor(w / side), rows = Math.floor(h / side), out = [];
   for (let r = 0; r < rows; ++r) for (let c = 0; c < columns; ++c) {
     let sum = 0;

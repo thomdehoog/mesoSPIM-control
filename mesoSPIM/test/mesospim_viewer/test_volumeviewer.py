@@ -467,6 +467,27 @@ def test_a_configuration_that_says_nothing_leaves_the_choice_to_the_viewer():
     assert viewer_settings(None) == chosen
 
 
+def test_the_configuration_can_switch_on_the_trial_of_the_block_drawing(caplog):
+    """The 3D view's newer drawing is tried out by one entry in the configuration file.
+    Without that entry nothing about it reaches the viewer."""
+    import logging
+    from mesoSPIM.src.mesoSPIM_VolumeViewer import viewer_settings
+
+    chosen = {'gpu_memory_mb': 'auto', 'system_memory_mb': 'auto'}
+    assert viewer_settings(SimpleNamespace(volume_viewer={'block_drawing': True})) == {**chosen, 'block_drawing': True}
+    assert viewer_settings(SimpleNamespace(volume_viewer={'block_drawing': True, 'block_memory_MB': 2048})) == {
+        **chosen, 'block_drawing': True, 'block_memory_mb': 2048.0,
+    }
+    # The size of the store means nothing on its own, and "yes" is not True.
+    assert viewer_settings(SimpleNamespace(volume_viewer={'block_memory_MB': 2048})) == chosen
+    assert viewer_settings(SimpleNamespace(volume_viewer={'block_drawing': False})) == chosen
+    assert viewer_settings(SimpleNamespace(volume_viewer={'block_drawing': 'yes'})) == chosen
+    with caplog.at_level(logging.WARNING):
+        cfg = SimpleNamespace(volume_viewer={'block_drawing': True, 'block_memory_MB': 'plenty'})
+        assert viewer_settings(cfg) == {**chosen, 'block_drawing': True}
+    assert "block_memory_MB" in caplog.text
+
+
 def test_a_memory_limit_that_is_no_number_is_passed_over_and_said_in_the_log(caplog):
     """A slip in the configuration file must not keep the Volume Viewer from opening."""
     import logging

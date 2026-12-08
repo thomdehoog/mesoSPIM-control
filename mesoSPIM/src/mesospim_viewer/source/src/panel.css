@@ -195,6 +195,8 @@ p.positions.hint { padding: 8px 10px; }
 
 /* -- the 3D card: labelled rows of controls ---------------------------------------- */
 .row.labelled { margin-top: 8px; }
+.row.labelled[hidden] { display: none; }
+.card .hint.blocks-reading { margin-top: 6px; }
 .row.labelled > * + * { margin-left: 10px; }
 .row.labelled > .label { flex: 0 0 68px; color: var(--text-muted); font-size: 12px; }
 .row.labelled > .segmented { flex: 1; }

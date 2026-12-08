@@ -95,6 +95,13 @@ def viewer_settings(cfg) -> dict:
     of the graphics card it draws on and an eighth of the computer's memory, and never
     more than 4000 and 8000 MB. An entry that is not a positive number is passed over
     with a warning in the log, and the viewer chooses for it as well.
+
+    A third entry, ``block_drawing``, is for trying out the 3D view's newer way of
+    drawing. Set to ``True`` it switches that drawing on and adds a row to the viewer's
+    3D card where the operator can switch between it and the standard drawing, to
+    compare the two. ``block_memory_MB`` then says how much of the graphics card's
+    memory the new drawing may fill, on top of ``gpu_memory_MB`` (1024 MB when left
+    out). Without ``block_drawing`` the viewer is exactly as it was.
     """
     section = getattr(cfg, 'volume_viewer', None)
     if not isinstance(section, dict):
@@ -112,6 +119,18 @@ def viewer_settings(cfg) -> dict:
         else:
             logger.warning(f"volume_viewer['{key}'] in the configuration is {section[key]!r}, which is not a "
                            f"positive number of megabytes. The Volume Viewer chooses the limit itself.")
+    if section.get('block_drawing') is True:
+        settings['block_drawing'] = True
+        try:
+            megabytes = float(section.get('block_memory_MB') or 0)
+        except (TypeError, ValueError):
+            megabytes = 0.0
+        if megabytes > 0:
+            settings['block_memory_mb'] = megabytes
+        elif section.get('block_memory_MB') is not None:
+            logger.warning(f"volume_viewer['block_memory_MB'] in the configuration is "
+                           f"{section['block_memory_MB']!r}, which is not a positive number of megabytes. "
+                           f"The 3D view's block drawing takes its usual 1024 MB.")
     return settings
 
 
