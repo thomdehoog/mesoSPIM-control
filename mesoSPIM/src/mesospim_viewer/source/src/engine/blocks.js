@@ -67,8 +67,12 @@ const MOST_SMALL_FETCHES = 3;
 // A tile that Python cannot give a small copy of yet (it is still being written)
 // is asked about again after this long.
 const ASK_AGAIN_MS = 3000;
-// The most steps along one line of sight through one tile.
-const MOST_STEPS = 4096;
+// The most steps along one line of sight through one tile. A step is as long as
+// a voxel of the copy being walked through (half of that for a picture at rest),
+// so this is reached only by a line of sight that runs through thousands of
+// voxels of specimen at full detail. Beyond it the walk stops, and what lies
+// further back along that line is not drawn.
+const MOST_STEPS = 16384;
 // A stretch of specimen this many screen pixels long, at the point the view turns
 // about, hides as much in the Blend projection as one sample says it does.
 const BLEND_REFERENCE_PIXELS = 2;
@@ -653,10 +657,16 @@ class Blocks {
     this.enabled = false;
     this.megabytes = 1024;
     this.pixels = 2;
-    this.stride = 1;
+    // How long a step along the line of sight is for a picture at rest, in voxels
+    // of the copy being walked through. Half a voxel misses very little of the
+    // brightest spots on slanted lines of sight; a whole voxel is twice as quick.
+    this.stride = 0.5;
     // For tests and for looking into a problem: with loading off, nothing new is
     // fetched or put on the graphics card, and the picture stays as it is.
     this.loading = true;
+    // The tiles that are left to the engine because the block drawing cannot
+    // describe them, each with the reason. Kept for status().
+    this.notUnderstood = new Map();
     // The histogram programs made so far, one for each kind of voxel value.
     this.histogramPrograms = new Map();
     this.store = null;
@@ -729,6 +739,8 @@ class Blocks {
    */
   draw(layer, renderContext, attachment) {
     if (!this.enabled || renderContext.wireFrame) return this.leave(layer);
+    // Any tile that is on show will do for asking the engine to draw again.
+    this.anyLayer = layer;
     const mode = layer.mode.value;
     if (mode !== VolumeRenderingModes.MAX && mode !== VolumeRenderingModes.ON) return this.leave(layer);
     const scales = attachment.state.sources.value[0];
@@ -794,6 +806,7 @@ class Blocks {
       }
       layer.mesospimBlockTile = null;
       layer.mesospimBlockWhy = why.reason;
+      this.notUnderstood.set(layer, why.reason);
       return null;
     }
     const signature = geometry.copies.map((copy) => `${copy.source.source.rpcId}:${copy.scale}:${copy.shift}:${copy.voxels}`).join("|");
@@ -826,6 +839,7 @@ class Blocks {
       table: { scale: [1, 1, 1], shift: [0, 0, 0], grid: [1, 1, 1] },
     };
     layer.mesospimBlockTile = tile;
+    this.notUnderstood.delete(layer);
     this.tiles.add(tile);
     if (!this.listening) {
       // Chunks arrive between pictures; each arrival may complete a block.
@@ -958,6 +972,7 @@ class Blocks {
       if (content === tile.next) tile.next = null;
       if (content === tile.content) return;
       tile.state = "refused";
+      tile.why = "Python has no small copy of it yet (it is being recorded, or has nothing at this time point)";
       tile.refusedKey = content.key;
       tile.askAt = Date.now() + ASK_AGAIN_MS;
       clearTimeout(this.again);
@@ -991,6 +1006,7 @@ class Blocks {
       // Not even room for a tile's small copy: the engine draws the tile instead.
       tile.next = null;
       tile.state = "refused";
+      tile.why = "the store has no room left, not even for its small copy";
       tile.refusedKey = content.key;
       tile.askAt = Date.now() + ASK_AGAIN_MS;
       return;
@@ -1212,7 +1228,11 @@ class Blocks {
     gl.uniform3fv(shader.uniform("uTableShift"), tile.table.shift);
     gl.uniform3iv(shader.uniform("uTableCells"), tile.table.grid);
     gl.uniform2i(shader.uniform("uStoreGrid"), store.grid[0], store.grid[1]);
-    gl.uniform1f(shader.uniform("uStride"), this.stride);
+    // A picture at rest is walked in the fine steps asked for. While the view is
+    // being moved the steps are twice as long, which halves the work for each
+    // picture and costs a few percent of brightness on slanted lines of sight.
+    const stride = renderContext.isContinuousCameraMotionInProgress ? Math.min(1, this.stride * 2) : this.stride;
+    gl.uniform1f(shader.uniform("uStride"), stride);
     gl.uniform3fv(shader.uniform("uVoxel"), geometry.voxel);
     gl.uniform1f(shader.uniform("uReference"), this.blendReference(projectionParameters));
     const rule = layer.shaderControlState.fragmentMain.value;
@@ -1379,6 +1399,13 @@ class Blocks {
     let active = false;
     const waiting = [];
     for (const tile of this.tiles) {
+      if (tile.layer.wasDisposed) {
+        // The acquisition was taken off the view: its blocks and its small copy
+        // make room for others.
+        this.emptyTile(tile);
+        this.tiles.delete(tile);
+        continue;
+      }
       const content = tile.content;
       if (content === null) continue;
       if (tile.frame < frame) {
@@ -1500,11 +1527,26 @@ class Blocks {
     let missing = 0;
     let blocks = 0;
     let tableBytes = 0;
+    // How many tiles (counted once for each channel) are drawn from blocks, how
+    // many still wait for their small copy, and how many are left to the engine.
+    const drawn = { blocks: 0, waiting: 0, engine: 0 };
+    // Why tiles are left to the engine: each reason with the number of tiles.
     const refused = {};
+    const count = (reason) => {
+      drawn.engine += 1;
+      refused[reason] = (refused[reason] ?? 0) + 1;
+    };
+    for (const [layer, reason] of this.notUnderstood) {
+      if (layer.wasDisposed) this.notUnderstood.delete(layer);
+      else count(reason);
+    }
     // How many of the blocks the picture is drawn from come from each copy: 0 is
     // the finest. The tiles' small copies are not counted.
     const byCopy = {};
     for (const tile of this.tiles) {
+      if (tile.content !== null) drawn.blocks += 1;
+      else if (tile.state === "refused") count(tile.why);
+      else drawn.waiting += 1;
       if (tile.content === null) continue;
       tiles += 1;
       missing += tile.content.missing.length;
@@ -1530,6 +1572,7 @@ class Blocks {
       tableBytes,
       byCopy,
       problem: this.problem ?? null,
+      drawn,
       refused,
     };
   }

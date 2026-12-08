@@ -207,14 +207,25 @@ class Stores:
             else:
                 self._guards[key] = held_back
 
-    def whole(self, key: str) -> Path | None:
+    def whole(self, key: str, position: list[int] | None = None) -> Path | None:
         """The folder or file of the store registered under ``key``, if the page may read
-        all of it now. A store that is held back in part, because it is still being
-        written, gives None: what is read from it as a whole would be half a picture."""
+        the whole stack at ``position`` now.
+
+        ``position`` is the place along each of the store's axes; only the time point and
+        the channel in it matter. While a stack is being recorded and shown from the
+        camera's frames, its files are held back from the page, and this gives None for
+        it: what is read from such a stack as a whole would be half a picture. The other
+        stacks of the same store, which are finished, are handed out as usual.
+        """
         with self._lock:
             root = self._roots.get(key.partition(".")[0])
             guard = self._guards.get(key.partition(".")[0])
-        return root if guard is None else None
+        if root is None or guard is None:
+            return root
+        # The guard is asked about files, so it is asked about the first chunk file of
+        # the finest copy of this stack. It is held back exactly when the stack is.
+        first_file = "0/" + "/".join(str(max(0, int(place))) for place in position or [])
+        return None if guard(first_file) else root
 
     def resolve(self, key: str, relative: str) -> Path | None:
         """The file ``relative`` of the store registered under ``key``.
@@ -480,14 +491,14 @@ class Handler(BaseHTTPRequestHandler):
             # place along each of the store's axes; only time and channel are read from it.
             from .coarse import coarse_block
 
-            root = self.server.stores.whole(route[len("/coarse/") :].strip("/"))
             query = parse_qs(parts.query)
             try:
                 at = [int(part) for part in query.get("at", [""])[0].split(",") if part != ""]
             except ValueError:
                 at = None
+            root = None if at is None else self.server.stores.whole(route[len("/coarse/") :].strip("/"), at)
             body = None
-            if root is not None and at is not None:
+            if root is not None:
                 body = coarse_block(root, at, fresh=query.get("fresh", ["0"])[0] == "1")
             if body is None:
                 self._send_empty(HTTPStatus.NOT_FOUND)

@@ -25,15 +25,16 @@ from __future__ import annotations
 import shutil
 import struct
 import subprocess
+import threading
 import time
 from urllib.parse import urlsplit
 
 import numpy as np
 import pytest
 
-from mesoSPIM.src.mesospim_viewer import PAGE_DIR
+from mesoSPIM.src.mesospim_viewer import PAGE_DIR, Library
 
-from . import stores
+from . import realistic, stores
 from .test_panel import _in_3d, _set_detail, _set_slider, slow_without_a_graphics_card
 from .tools import get, status, until
 
@@ -225,6 +226,22 @@ def test_python_has_no_small_block_where_there_is_no_tile(viewers, sheet, stacks
     assert status(f"{address.scheme}://{address.netloc}/coarse/no-such-store?at=0,0,0") == 404
 
 
+def test_python_keeps_back_the_small_block_of_a_stack_shown_from_the_camera(viewers, stacks):
+    view = viewers()
+    view.add(stacks[0], layer="stack")
+    # While a stack is recorded it can be shown from the camera's frames, and its
+    # files are then held back from the page. Here that is the stack of the second
+    # time point (its files have a 1 right after the folder of the copy).
+    held = []
+    view.guard(stacks[0], lambda file: held.append(file) or file.split("/")[1] == "1")
+    assert status(_coarse(view, "at=1,0,0,0,0")) == 404, "the stack that is held back"
+    assert status(_coarse(view, "at=0,0,0,0,0")) == 200, "a finished stack of the same store"
+    assert status(_coarse(view, "at=2,1,0,0,0")) == 200
+    assert held[0] == "0/1/0/0/0/0", "the guard is asked about the first file of the stack"
+    view.guard(stacks[0], None)
+    assert status(_coarse(view, "at=1,0,0,0,0")) == 200, "handed out once the stack is whole"
+
+
 # -- the picture ------------------------------------------------------------------------
 
 
@@ -339,6 +356,23 @@ def test_the_min_projection_stays_with_the_engine(pages, viewers, sheet):
 
 
 @slow_without_a_graphics_card
+def test_an_acquisition_taken_off_the_view_gives_its_blocks_back(pages, viewers, sheet, tiles):
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=96)
+    view.add(sheet[0], layer="sheet")
+    view.add(tiles[0], layer="overview")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    both = _settled(page)
+    # The sheet has one channel and the other tile two: three small copies.
+    assert both["small"] == 3 and both["drawn"] == {"blocks": 3, "waiting": 0, "engine": 0}, both
+    view.remove("sheet")
+    left = until(lambda: page.evaluate(STATUS), lambda seen: seen["small"] == 2 and seen["missing"] == 0, timeout_s=20)
+    assert left["drawn"] == {"blocks": 2, "waiting": 0, "engine": 0}, left
+    assert left["refused"] == {}
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
 def test_the_blend_projection_looks_alike_from_fine_and_from_coarse_copies(pages, viewers, tiles):
     view = viewers(ui="simple", block_drawing=True, block_memory_mb=96)
     view.add(tiles[0], layer="overview")
@@ -423,3 +457,213 @@ def test_the_contrast_panel_gets_its_histogram_from_the_blocks(pages, viewers, s
     for name, found in seen.items():
         lit = sum(found["counts"][2:]) / sum(found["counts"])
         assert 0.003 < lit < 0.05, (name, lit)
+
+
+# The picture as a coarse grid: the mean brightness of every patch of 20 by 20 pixels.
+PATCHES = """() => { const d = window.viewer.display; d.draw(); const gl = d.gl;
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, p = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, p);
+  const side = 20, columns = Math.floor(w / side), rows = Math.floor(h / side), out = [];
+  for (let r = 0; r < rows; ++r) for (let c = 0; c < columns; ++c) {
+    let sum = 0;
+    for (let y = r * side; y < (r + 1) * side; ++y) for (let x = c * side; x < (c + 1) * side; ++x) {
+      const i = 4 * (y * w + x); sum += Math.max(p[i], p[i + 1], p[i + 2]);
+    }
+    out.push(sum / (side * side));
+  }
+  return out; }"""
+
+
+def _picture_at_rest(page) -> np.ndarray:
+    """The picture in patches, once it has stopped changing: either drawing
+    sharpens its picture for a moment after the last data has arrived."""
+    before = np.array(page.evaluate(PATCHES))
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        time.sleep(1.0)
+        now = np.array(page.evaluate(PATCHES))
+        if now.mean() > 0 and np.abs(now - before).mean() < 0.002 * now.mean():
+            return now
+        before = now
+    raise AssertionError("the picture kept changing for a minute")
+
+
+@slow_without_a_graphics_card
+@pytest.mark.parametrize("mode", ["max", "on"])
+def test_four_tiles_in_two_channels_look_as_the_engine_draws_them(pages, viewers, tiles, mode):
+    seen = {}
+    for drawing in ("blocks", "engine"):
+        view = viewers(ui="simple", block_drawing=drawing == "blocks", block_memory_mb=96)
+        for tile in tiles:
+            view.add(tile, layer="overview")
+        page, errors = _open(pages, view)
+        _in_3d(page)
+        page.click(f'.card.volume button[data-mode="{mode}"]')
+        _set_detail(page, 3)
+        if drawing == "blocks":
+            _settled(page)
+            assert page.evaluate(TAKEN) == {"taken": 8, "layers": 8}
+        else:
+            pages.drawn(page, layers=2, sources=4, timeout_s=60)
+        seen[drawing] = _picture_at_rest(page)
+        assert not errors, errors
+    blocks, engine = seen["blocks"], seen["engine"]
+    assert engine.mean() > 2, "the engine's picture is dark: nothing to compare with"
+    # Patch by patch the two pictures differ by a small part of their brightness.
+    # They cannot be equal: the two drawings step along the line of sight at
+    # different places, which matters most in the Blend projection.
+    apart = np.abs(blocks - engine).mean() / engine.mean()
+    assert apart < (0.08 if mode == "max" else 0.25), f"the pictures are {apart:.0%} apart"
+    assert 0.8 < blocks.sum() / engine.sum() < 1.25
+
+
+# Where on the page a place of the first tile is drawn (named in voxels of its
+# finest copy), and which voxel of that tile the engine says lies under the pointer.
+ON_PAGE = """([x, y, z]) => {
+  const v = window.viewer, display = v.display;
+  let panel = null; for (const p of display.panels) if ('sliceViews' in p) panel = p;
+  let found = null;
+  for (const m of v.layerManager.managedLayers) for (const rl of m.layer.renderLayers) {
+    if (!('depthSamplesTarget' in rl)) continue;
+    const a = panel.visibleLayerTracker.visibleLayers.get(rl); if (a && !found) found = a;
+  }
+  const T = found.state.sources.value[0][0].chunkLayout.transform;
+  const M = panel.projectionParameters.value.viewProjectionMat;
+  const g = [0, 1, 2].map((i) => T[i] * x + T[4 + i] * y + T[8 + i] * z + T[12 + i]);
+  const c = [0, 1, 2, 3].map((i) => M[i] * g[0] + M[4 + i] * g[1] + M[8 + i] * g[2] + M[12 + i]);
+  const box = panel.element.getBoundingClientRect();
+  return [box.left + (c[0] / c[3] + 1) / 2 * box.width, box.top + (1 - c[1] / c[3]) / 2 * box.height];
+}"""
+
+UNDER_POINTER = """() => {
+  const v = window.viewer, mouse = v.mouseState;
+  if (!mouse.active || mouse.pickedRenderLayer === null) return null;
+  let panel = null; for (const p of v.display.panels) if ('sliceViews' in p) panel = p;
+  let found = null;
+  for (const m of v.layerManager.managedLayers) for (const rl of m.layer.renderLayers) {
+    if (!('depthSamplesTarget' in rl)) continue;
+    const a = panel.visibleLayerTracker.visibleLayers.get(rl); if (a && !found) found = a;
+  }
+  const T = found.state.sources.value[0][0].chunkLayout.transform;
+  const shown = panel.navigationState.pose.displayDimensions.value.displayDimensionIndices;
+  // The made-up tile is not turned, so each side can be worked back on its own.
+  return [0, 1, 2].map((i) => (mouse.position[shown[i]] - T[12 + i]) / T[5 * i]);
+}"""
+
+
+@slow_without_a_graphics_card
+def test_pointing_at_the_picture_names_the_place_in_the_specimen(pages, viewers, sheet):
+    path, pattern = sheet
+    column, row = 9, 6
+    seen = {}
+    for drawing in ("blocks", "engine"):
+        view = viewers(ui="simple", block_drawing=drawing == "blocks", block_memory_mb=96)
+        view.add(path, layer="sheet")
+        page, errors = _open(pages, view)
+        _in_3d(page)
+        _set_detail(page, 3)
+        if drawing == "blocks":
+            _settled(page)
+        else:
+            pages.drawn(page, layers=1, sources=1, timeout_s=60)
+        x, y = page.evaluate(ON_PAGE, [(column + 0.5) * SQUARE, (row + 0.5) * SQUARE, LIT_PLANE + 0.5])
+        page.mouse.move(x - 3, y - 3)
+        page.mouse.move(x, y)
+        seen[drawing] = until(lambda: page.evaluate(UNDER_POINTER), lambda at: at is not None, timeout_s=15)
+        assert not errors, errors
+    for drawing, at in seen.items():
+        # The brightest thing along this line of sight is the lit plane, in the
+        # square pointed at.
+        assert abs(at[0] - (column + 0.5) * SQUARE) < SQUARE / 2, (drawing, at)
+        assert abs(at[1] - (row + 0.5) * SQUARE) < SQUARE / 2, (drawing, at)
+        assert abs(at[2] - (LIT_PLANE + 0.5)) < 4, (drawing, at)
+    assert abs(seen["blocks"][2] - seen["engine"][2]) < 4, seen
+
+
+# Whether every channel shown has had its contrast set. The viewer measures the
+# contrast on the flat view only, so a run is looked at flat first, as an operator
+# would, and in 3D once its brightness is known.
+CONTRAST_SET = """() => { const layers = window.viewer.layerManager.managedLayers;
+  return layers.length > 0 && layers.every((m) => {
+    const range = m.layer.shaderControlState?.value.get('contrast')?.trackable.value.range;
+    return range !== undefined && range[1] < 65535; }); }"""
+
+
+@slow_without_a_graphics_card
+@pytest.mark.parametrize("mode", ["disk", "feed"])
+def test_a_run_being_recorded_is_shown_in_3d_and_ends_up_drawn_from_blocks(pages, viewers, tmp_path, mode):
+    """A run written by the microscope's own writer, looked at in 3D while it lands.
+    Once the viewer only watches the folder ("disk"), and once it is also handed the
+    camera's frames as mesoSPIM-control hands them over ("feed")."""
+    unavailable = realistic.writer_available()
+    if unavailable:
+        pytest.skip(unavailable)
+    tiles, channels = 2, ("488", "561")
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=96)
+    library = Library(view)
+    library.watch(tmp_path)
+    page, errors = pages.open(view.start(), width=1100, height=700)
+    mishaps: list[str] = []
+    over = threading.Event()
+
+    def look_once_a_second() -> None:  # the window's timer
+        while not over.is_set():
+            try:
+                library.poll()
+            except Exception as mishap:  # noqa: BLE001 -- told to the test below
+                mishaps.append(f"poll: {mishap!r}")
+            over.wait(1.0)
+
+    def camera(what: str, *said) -> None:  # mesoSPIM_VolumeViewer.Feed, without Qt
+        try:
+            if what == "begin":
+                library.begin_stack(said[0])
+            elif what == "plane":
+                library.add_plane(*said)
+            elif what == "end":
+                library.end_stack()
+            elif what == "finished":
+                library.end_run()
+        except Exception as mishap:  # noqa: BLE001
+            mishaps.append(f"{what}: {mishap!r}")
+
+    def acquire() -> None:
+        try:
+            realistic.acquire(
+                tmp_path, tiles=tiles, channels=channels, planes=128, size=256, fps=24.0,
+                camera=camera if mode == "feed" else None,
+            )
+        except Exception as mishap:  # noqa: BLE001
+            mishaps.append(f"writer: {mishap!r}")
+
+    threading.Thread(target=look_once_a_second, daemon=True).start()
+    writer = threading.Thread(target=acquire, daemon=True)
+    began = time.time()
+    writer.start()
+    in_3d = False
+    taken_meanwhile, lit_meanwhile = [], []
+    try:
+        while writer.is_alive() and time.time() - began < 180:
+            if not in_3d and page.evaluate(CONTRAST_SET):
+                _in_3d(page)
+                in_3d = True
+            if in_3d:
+                taken_meanwhile.append(page.evaluate(TAKEN))
+                lit_meanwhile.append(page.evaluate(LIT)["lit"])
+            time.sleep(0.5)
+        assert not writer.is_alive(), "the writer did not finish"
+        assert in_3d, "the run never appeared in the page"
+        # In the end every tile and channel is drawn from blocks, and completely.
+        until(lambda: page.evaluate(TAKEN), lambda seen: seen == {"taken": tiles * len(channels), "layers": tiles * len(channels)}, timeout_s=90)
+        # With the finest Detail the view asks for more than the small copies.
+        _set_detail(page, 3)
+        held = _settled(page, timeout_s=90)
+    finally:
+        over.set()
+    assert not mishaps, mishaps
+    assert not errors, errors
+    assert held["small"] == tiles * len(channels) and held["blocks"] > 0, held
+    assert page.evaluate(LIT)["lit"] > 3000
+    # While it ran the picture was there and grew, as the planes landed on disk.
+    assert max(lit_meanwhile) > 3000, lit_meanwhile
+    assert any(seen["taken"] > 0 for seen in taken_meanwhile), "no tile was drawn from blocks before the run was over"
