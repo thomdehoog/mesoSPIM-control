@@ -1643,7 +1643,8 @@ class Blocks {
     }
     return {
       enabled: this.enabled,
-      megabytes: store ? store.megabytes : 0,
+      // Before the first block is drawn there is no store yet; then this is what was asked for.
+      megabytes: store ? store.megabytes : this.megabytes,
       usedMegabytes: store ? ((store.slots - store.free.length) * BLOCK_BYTES) / (1024 * 1024) : 0,
       slots: store ? store.slots : 0,
       room: store ? store.room : 0,

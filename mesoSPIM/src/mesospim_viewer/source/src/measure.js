@@ -33,6 +33,8 @@ import { blocks } from "./engine/blocks.js";
 const SECONDS_FOR_A_TURN = 8;
 // How long the measurement waits for a complete picture before it gives up.
 const COMPLETE_LIMIT_MS = 60_000;
+// How much longer than asked the specimen is turned at most, when pictures come very slowly.
+const MOST_TURNING_MS = 30_000;
 // The axis the specimen is turned around: the one that points up on the screen.
 const UP = Float32Array.of(0, 1, 0);
 
@@ -57,19 +59,27 @@ export function graphicsCard(viewer) {
   }
 }
 
-/** Waits for the next picture the engine draws, or for `limitMs` when none comes. */
-function nextPicture(display, limitMs = 1000) {
+/**
+ * Waits for the next picture the engine draws from start to finish, or for
+ * `limitMs` when none comes. Says whether a picture was drawn.
+ */
+function nextPicture(display, limitMs) {
   return new Promise((resolve) => {
     let timer = 0;
-    const stop = display.updateFinished.add(() => {
-      clearTimeout(timer);
-      stop();
-      resolve(true);
+    let begun = false;
+    const stopStarted = display.updateStarted.add(() => {
+      begun = true;
     });
-    timer = setTimeout(() => {
-      stop();
-      resolve(false);
-    }, limitMs);
+    const stopFinished = display.updateFinished.add(() => {
+      if (begun) done(true);
+    });
+    const done = (drawn) => {
+      clearTimeout(timer);
+      stopStarted();
+      stopFinished();
+      resolve(drawn);
+    };
+    timer = setTimeout(() => done(false), limitMs);
   });
 }
 
@@ -97,8 +107,10 @@ async function whenComplete(viewer, limitMs = COMPLETE_LIMIT_MS) {
   let since = null;
   while (now() - begin < limitMs) {
     display.scheduleRedraw();
-    await nextPicture(display);
-    if (!complete(viewer)) {
+    // Without a new picture there is nothing to judge: on a slow graphics card one
+    // picture can take seconds, and the engine would still describe the one before.
+    const drawn = await nextPicture(display, Math.max(100, limitMs - (now() - begin)));
+    if (!drawn || !complete(viewer)) {
       since = null;
       await sleep(30);
       continue;
@@ -128,6 +140,10 @@ function screenRate() {
  * Turns the specimen for `seconds` and counts the pictures. Comes back with the
  * pictures a second, the time one picture takes, and the longest wait between
  * two pictures, which is what a person notices as a stutter.
+ *
+ * On a very slow graphics card a single picture can take longer than `seconds`.
+ * The turning then goes on until three pictures have been drawn, so that there is
+ * something to count, but never longer than `MOST_TURNING_MS`.
  */
 async function turn(viewer, seconds) {
   const { display } = viewer;
@@ -136,23 +152,27 @@ async function turn(viewer, seconds) {
   const pixel = new Uint8Array(4);
   const finished = [];
   const took = [];
-  let started = 0;
+  let started = null;
   const stopStarted = display.updateStarted.add(() => {
     started = now();
   });
   const stopFinished = display.updateFinished.add(() => {
+    // Only a picture that was seen to start is counted.
+    if (started === null) return;
     // Reading a pixel back makes the browser wait for the graphics card (see the top of this file).
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const at = now();
     finished.push(at);
     took.push(at - started);
+    started = null;
   });
   const begin = now();
   let last = begin;
   await new Promise((resolve) => {
     const step = () => {
       const at = now();
-      if (at - begin >= seconds * 1000) {
+      const long = at - begin >= seconds * 1000;
+      if ((long && finished.length >= 3) || at - begin >= seconds * 1000 + MOST_TURNING_MS) {
         resolve();
         return;
       }
@@ -167,11 +187,16 @@ async function turn(viewer, seconds) {
   });
   stopStarted();
   stopFinished();
+  const turned = now() - begin;
   const waits = finished.slice(1).map((at, index) => at - finished[index]);
-  const lasted = finished.length > 1 ? finished[finished.length - 1] - finished[0] : seconds * 1000;
   return {
     pictures: finished.length,
-    perSecond: finished.length > 1 ? ((finished.length - 1) * 1000) / lasted : finished.length / seconds,
+    // With two pictures or more, the pace from the first to the last. With fewer,
+    // what little was drawn in the time it took.
+    perSecond:
+      finished.length > 1
+        ? ((finished.length - 1) * 1000) / (finished[finished.length - 1] - finished[0])
+        : (finished.length * 1000) / turned,
     pictureMs: median(took),
     longestWaitMs: waits.length ? Math.max(...waits) : null,
   };
@@ -214,12 +239,13 @@ export async function measure(viewer, { seconds = 4, drawings, say = () => undef
     card: graphicsCard(viewer),
     // The largest 3D texture the card takes, along one side: it limits the block store.
     largest3dTexture: gl.getParameter(gl.MAX_3D_TEXTURE_SIZE),
-    screenPerSecond: await screenRate(),
+    screenPerSecond: 0,
     view: [Math.round((panel?.clientWidth ?? 0) * drawnPerCssPixel), Math.round((panel?.clientHeight ?? 0) * drawnPerCssPixel)],
     seconds,
     drawings: {},
   };
   try {
+    report.screenPerSecond = await screenRate();
     for (const name of drawings ?? (blocks.offered ? ["standard", "blocks"] : ["standard"])) {
       say(name === "blocks" ? "Measuring the drawing from blocks…" : "Measuring the standard drawing…");
       blocks.setEnabled(name === "blocks");
