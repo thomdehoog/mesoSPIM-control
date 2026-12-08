@@ -1,6 +1,8 @@
 # The Volume Viewer with very large datasets: opening, the flat view, and time
 
-Written on 2026-12-08. Nothing in this file is built, and nothing in it has been measured.
+Written on 2026-12-08 by Claude, an AI assistant, for the developer of this fork of mesoSPIM;
+"you" in the text is the developer. Nothing in this file is built, and nothing in it has been
+measured.
 
 These points were part of the plan for the 3D view
 ([`volume-viewer-3d-plan.md`](volume-viewer-3d-plan.md)). A review of that plan found that they
@@ -10,8 +12,9 @@ they are measured nobody knows whether there is anything to repair.
 
 The words *engine*, *copy* and *chunk* mean the same as in the 3D plan: the engine is
 Neuroglancer, the program that draws the picture; a copy is one of the smaller and smaller
-versions of an image that an OME-Zarr store holds; a chunk is a block of one copy, saved as one
-file.
+versions of an image that an OME-Zarr store holds; a chunk is a piece of one copy, the unit in
+which the data is saved and loaded. The microscope's writer packs many chunks into one larger
+file by default.
 
 ## What this is about
 
@@ -21,8 +24,9 @@ would be there even if the viewer had no 3D view at all.
 
 ### 1. How long does it take to open?
 
-A terabyte from the microscope is hundreds of tiles and, when the writer does not pack its
-chunks into larger files, more than a hundred thousand files. The viewer already avoids going
+A terabyte from the microscope is hundreds of tiles. The writer packs its chunks into larger
+files by default, which keeps the number of files moderate; with packing switched off it
+would be more than a hundred thousand files. The viewer already avoids going
 through an old acquisition file by file when it opens one. Whether that is enough at this size
 is not known. It depends a great deal on the drive: a local disk answers quickly, a network
 drive may need a noticeable time for every file it is asked about.
@@ -69,7 +73,7 @@ The numbers to write down:
 
 ## What is still needed from you
 
-These are questions 3 and 4 of the 3D plan, which belong here just as much:
+These are questions 2 and 10 of the 3D plan, which belong here just as much:
 
 - **How large is a tile, and how many tiles and channels** does a large specimen have? And for
   a run over time: how many time points, and how large is each? The pretend datasets should be

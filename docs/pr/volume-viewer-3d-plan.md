@@ -3,6 +3,28 @@
 Written on 2026-12-08, against the Data viewer branch `data-viewer-py312` as it stood at commit
 `105c4ac`. Nothing in this file is built. It is a plan to be argued with.
 
+This plan was drafted by Claude, an AI assistant, in conversation with the developer of this
+fork of mesoSPIM. Where the text says "I", it is the assistant speaking; "you" is that
+developer, and anyone who runs the microscope.
+
+## In short
+
+The flat view of the Volume Viewer works well. The 3D view is the weak part, because it draws
+the whole specimen at one sharpness. The proposal is to keep Neuroglancer for everything it
+does today and to change only how the 3D picture is made: near parts sharp, far parts coarse,
+within a fixed amount of the graphics card's memory. This is the method BigVolumeViewer uses.
+It is meant to give a 3D view of a dataset of a terabyte, with 16-bit values, more than four
+channels, a quick click between the flat view and 3D, and a good picture during a run.
+
+Nothing is built or measured yet. The price is drawing code of our own inside Neuroglancer,
+which has to be kept working when Neuroglancer changes. A guess is three to six months. The
+part most likely to fail is the speed with six to eight channels shown at once, and a test
+page on the microscope computer checks that before anything is built.
+
+You are asked for three things: to look at one of your datasets in the Volume Viewer, in
+BigVolumeViewer and in Kiln and say what bothers you most; to answer the questions in section
+11; and to agree the figures for "good enough".
+
 **The route, as it stands at the end of 2026-12-08: the 3D picture is made in a new way, inside
 Neuroglancer.** Neuroglancer keeps everything it does today: loading the data, the flat view,
 tiles, channels, contrast and colour, time, the live run and the controls. Only the way the 3D
@@ -10,17 +32,22 @@ picture is drawn is replaced, by the method that the viewers for very large volu
 block store of fixed size on the graphics card, and one walk along each line of sight.
 
 The route changed several times on that day, as the requirements became clear. The earlier
-versions are kept in the history of this branch:
+versions are kept in the history of the branch `volume-viewer-3d-plan`, where this file
+lives:
 
 1. Detail by distance while the engine keeps drawing chunk by chunk (commit `56407b0`). Set
    aside after a critical review
    ([`volume-viewer-3d-plan-review.md`](volume-viewer-3d-plan-review.md)).
 2. Our own block store inside the engine (commit `e431db1`). This is the route of this file
    again.
-3. Another viewer, Kiln, as the 3D panel beside the engine (commit `f267343`). Set aside when
-   four requirements were named that the engine already meets and Kiln does not: 16-bit
-   values, more than four channels at once, quick switching between the flat view and 3D, and
-   a 3D view that is good during a run. Section 9 keeps it as the alternative.
+3. Another viewer, Kiln, as the 3D panel beside the engine (commit `f267343`). Set aside
+   because Kiln cannot run in today's mesoSPIM window, and because many tiles, more than four
+   channels and a run that is being acquired are things the engine already handles and Kiln
+   does not. Section 9 keeps it as the alternative.
+
+Two reviews of this plan exist. The second, by three independent readers, led to many of the
+corrections in the present text:
+[`volume-viewer-3d-plan-review-2.md`](volume-viewer-3d-plan-review-2.md).
 
 A survey of how other viewers, the research literature and commercial programs handle volumes
 larger than memory is in [`volume-viewer-3d-prior-art.md`](volume-viewer-3d-prior-art.md).
@@ -35,11 +62,20 @@ A few words that are used throughout:
 - **A copy** is one of the versions of an image that an OME-Zarr store holds: the full image,
   and smaller and smaller versions of it. The small copies are quick to load and are meant for
   looking from far away.
-- **A chunk** is a piece of one copy, saved as one file.
+- **A tile** is one stack of camera images, taken at one position of the specimen. A large
+  specimen is acquired as many tiles side by side.
+- **A chunk** is a piece of one copy that is loaded and unpacked on its own. The writer packs
+  the chunks of each 64 planes into one file.
 - **A block** is a cube of 64 voxels along each side. Blocks are the unit the new drawing
   works with. The writer's chunks are made of whole blocks.
 - **The block store** is a large picture in three dimensions, kept on the graphics card, that
-  holds the blocks needed for the present view. It has a fixed size.
+  holds the blocks needed for the present view. It has a fixed size. Programmers call such a
+  picture a texture. It is not something you see; it is where the graphics card keeps data.
+- **The panel** is one of the views inside the window, flat or 3D. **The 3D card** is the group
+  of controls for the 3D view at the side of the window, and has nothing to do with the
+  graphics card.
+- **The page** is the part of the viewer that runs inside the window's web browser. It has a
+  helper, **the worker**, that loads and unpacks data in the background.
 - **The lookup table** says, for every region of a tile, which block in the store to read.
 - **A line of sight** is the straight line from the eye through one pixel of the screen into the
   specimen. A 3D picture is made by walking along every line of sight in small **steps** and
@@ -149,19 +185,22 @@ And what this plan does not try to do:
 
 ## 4. Working with a dataset of one terabyte
 
-**Why it can work at all.** BigVolumeViewer shows a terabyte for the same reason that our flat
-view already can: what is loaded depends on the screen, not on the dataset. A screen has a few
-million pixels, so only a small part of the data can ever be seen at once, provided each part
-is taken from the copy that suits its distance. Detail by distance is therefore not an extra
-for large data. It is the thing that makes large data possible in 3D.
+**Why it can work at all.** BigVolumeViewer can show data far larger than memory for the same
+reason that our flat view already can: what is loaded depends on the screen, not on the dataset.
+A screen has a few million pixels, so only a small part of the data can ever be seen at once,
+provided each part is taken from the copy that suits its distance. Detail by distance is
+therefore not an extra for large data. It is the thing that makes large data possible in 3D.
 
 **What one terabyte is, in the viewer's terms.** These are sums, not measurements.
 
 - About 500 billion voxels of 16 bits.
 - About 120,000 chunks at the full image, with the writer's chunks of 64 x 256 x 256 voxels,
   each about 8 MB once it is unpacked. In blocks of 64 x 64 x 64 that is nearly two million.
-- The graphics card's share is at most 4,000 MB unless the configuration says otherwise
-  (`memory.py`). That is 0.4 % of the dataset, and room for about 7,600 blocks.
+- The viewer's share of the graphics card is at most 4,000 MB unless the configuration says
+  otherwise (`memory.py`). That is 0.4 % of the dataset, and room for about 7,600 blocks at
+  the very most, because the flat view takes its part of the share too. The viewer also
+  limits this share to half of what it may use of the computer's memory, so 4,000 MB needs a
+  computer with at least 64 GB.
 
 **What a 3D view needs.** In "Max" and "Blend" nothing hides anything else, so the whole depth
 in view counts. With detail by distance, and a panel of 1000 x 1000 pixels:
@@ -172,18 +211,21 @@ in view counts. With detail by distance, and a panel of 1000 x 1000 pixels:
 | 2 pixels per voxel | about 0.2 GB | about 400 |
 | 4 pixels per voxel | about 0.03 GB | about 50 |
 
-A view from close up easily spans three or four doublings, and copies come in steps of two, so
-the real need is higher than the table. Regions that hold nothing but dark background need no
+A view from close up easily spans three or four doublings. Copies also come in steps of two,
+so a region is usually drawn from a copy somewhat finer than it needs, and the real need is
+about three times the table's. The table further assumes voxels that are cubes, tiles that
+do not overlap, and a view with perspective. Regions that hold nothing but dark background need no
 room at all, which works the other way. The conclusion holds either way: **how sharp the 3D
 view can be is set by the graphics card's memory and the size of the panel, not by the size of
-the dataset.** On a card that gives the viewer 4 GB, that is somewhere between one and two
-pixels per voxel for one channel.
+the dataset.** On a card that gives the viewer 4 GB, that is about two pixels per voxel for
+one channel.
 
 **Channels share this memory.** More than four channels at once are wanted, and the values
 stay 16-bit. With the default share of 4,000 MB there is room for about 7,600 blocks in all,
-so about 1,200 for each of six channels. By the table that is enough for about two pixels per
-voxel, where one channel alone could have nearly one. A channel that is hidden costs nothing,
-and a larger share for the viewer buys the sharpness back.
+so about 1,200 for each of six channels and about 950 for each of eight. With the real need
+at three times the table's, that is about three pixels per voxel for six channels. A channel
+that is hidden costs nothing, and a larger share for the viewer buys sharpness back. These
+are sums, and step 5 measures what is really reached.
 
 **What a terabyte asks of the design.**
 
@@ -196,9 +238,13 @@ and a larger share for the viewer buys the sharpness back.
    drawing in a new way. The engine today does a fixed amount of work for every chunk it
    draws, and at this size it would draw thousands. One walk along each line of sight costs
    the same whether it passes through ten blocks or a thousand.
-4. **Many tiles.** A terabyte is hundreds of tiles. Far out, the overview stands in for all of
-   them. Close up, few are in view. In between, dozens are in view at once, and each needs a
-   lookup table and one draw. This has to be measured (step 5 of section 8).
+4. **Many tiles.** A terabyte can be a few very deep tiles or hundreds of shallow ones. Far
+   out, the overview stands in for all of them. Close up, few are in view. In between, dozens
+   are in view at once, and every tile of every channel is drawn separately. With 300 tiles
+   and 6 channels that is 1,800 separate draws in a frame, and the engine does a fixed amount
+   of work for each. During a run there is no overview, so this is then the usual case. It is
+   the second great risk of the plan (section 10), and how many tiles and channels a real
+   acquisition has is question 2 of section 11.
 5. **The chunks have to be small enough to cut blocks from.** A note in `main.js` records a
    dataset with chunks of 240 MB. Such a chunk still has to be loaded whole into the computer's
    memory before any block can be cut from it. The promise of one terabyte is for data saved as
@@ -325,7 +371,9 @@ In short:
 
 - The method of BigVolumeViewer and Kiln is the settled one in the field.
 - It has been measured in a web browser on a graphics card like ours: 14 milliseconds for a
-  frame of a 13 GB volume with one channel (the Residency Octree paper, 2023).
+  frame of a 13 GB volume with one channel, and 38 to 58 with four (the Residency Octree
+  paper, 2023). That was with WebGPU, the newer way for a page to use the graphics card,
+  which this route does not use, and with all blocks already loaded.
 - Most viewers for microscopy that run in a browser, napari, Vol-E and Viv among them, do not
   do this at all. They show one copy that has to fit.
 - Several known ideas go beyond what BigVolumeViewer and Kiln do. The ones that suit us are
@@ -342,26 +390,36 @@ channels, contrast, colour, time, the live run, the flat view and the panel. Onl
 The reasons:
 
 - **It is the settled method.** The survey found that every viewer that manages large data in
-  3D works this way, and that it has been measured in a web browser on a graphics card like
-  ours.
+  3D works this way.
+- **It is the only one of the two routes that can run in today's mesoSPIM window.** Kiln
+  needs a newer browser. Whether our own drawing is fast enough in the old one is not known;
+  step 0 tests it.
+- **Many tiles are the hard part of our data, and the engine already places and combines
+  them.** Kiln shows one volume.
 - **The cost of a frame no longer depends on how many blocks are in view**, which is what a
   terabyte asks for (section 4).
-- **Everything that is now required is something the engine already does.** 16-bit values,
-  any number of channels, many tiles, a run that is being acquired, the pointer and the
-  double-click: none of these has to be built again or passed between two programs.
-- **Nothing is held twice, and nothing is unpacked twice.** A chunk that the flat view has
-  loaded is there for the 3D view as well, which is what makes switching between them quick.
-- **It needs no new browser.** It works in the mesoSPIM window as it is, and gains from the
-  newer one when that comes.
+- **Much of what is required is something the engine already does.** Any number of channels,
+  a run that is being acquired, the pointer and the double-click do not have to be built
+  again or passed between two programs.
+- **One loader serves both views.** The flat view and the 3D view read the same chunks. This
+  saves less than it sounds, because the flat view holds one thin slab and the 3D view needs
+  whole volumes, but nothing has to be kept in step between two programs.
 - **Less of the engine has to be replaced than "a new renderer" suggests.** Section 7 shows
-  that the engine's own 3D drawing can be kept as the frame, with three parts exchanged.
+  that the engine's own 3D drawing can be kept as the frame. Three parts of it are exchanged:
+  what is asked to be loaded, where the data is kept on the graphics card, and the program
+  that walks along the lines of sight.
 
 **What it costs, said plainly:**
 
 - **We write the drawing ourselves and keep it working.** The block store, the lookup table
   and the walk are ours, and they are tied to the inner workings of the engine at the version
   the viewer fixes.
-- **The first picture takes weeks, not days.** I guess two to three months for the whole plan.
+- **The first picture takes weeks, not days.** I guess three to six months for the whole plan.
+  My first guess was two to three; a reviewer put it at four to six and named what I had left
+  out.
+- **Two ways of drawing stay in the viewer for good.** The tile that is being acquired during
+  a run keeps the engine's present drawing (section 7, point 12), so both have to be kept
+  working.
 - **The view in which the front hides the back, and smoothing between voxels, come later**,
   where Kiln has them today.
 
@@ -371,23 +429,23 @@ The reasons:
 
 | What is required | Kiln beside the engine | Our own block store inside the engine |
 |---|---|---|
-| 16-bit values | Yes. | Yes. It is the engine's own way of keeping them. |
+| Runs in today's mesoSPIM window | No. It needs WebGPU, so a newer browser. | Meant to. Step 0 tests whether it is fast enough there. |
+| Many tiles | A supplier of ours has to present them as one volume. Where tiles overlap or are shifted against each other, that comes close to stitching. | The engine places each tile, as today. Every tile of every channel is a separate draw, which is a cost of its own. |
 | More than four channels | A change to Kiln's drawing code. | Yes. Every channel is a layer of the engine, and there is no fixed number. |
-| Quick switching between flat and 3D | Two loaders and two stores. Both are kept loaded, and Kiln has to be filled in the background while you look at the flat view. | One loader. A chunk the flat view has unpacked is there for 3D as well. |
-| Good during a run | Kiln cannot be told that data has changed. Either it is changed to allow that, or the engine draws 3D for as long as a run lasts. | The engine already follows a run. Finished tiles join the block store as they are handed over, and the tile that is growing is drawn as today, in the same picture. |
-| Many tiles | A supplier of ours that presents them as one volume. | The engine places each tile, as today. |
+| 16-bit values | Yes, on graphics cards that can smooth 16-bit numbers; otherwise exact up to 4,096. | Yes. It is the engine's own way of keeping them. |
+| Quick switching between flat and 3D | Two loaders and two stores, both kept loaded. | One loader. The coarsest copies are loaded when a dataset opens. |
+| Good during a run | Kiln can load a channel afresh when told to, but has no way to follow a tile as it grows. | Finished tiles join the block store as they are handed over. The growing tile is drawn as today, in the same picture. |
 | The pointer and the double-click | The engine draws an unseen picture to answer them. | The engine's, as today. |
-| "Max" and "Blend" | "Max" yes. Its "Blend" is a different one. | Both as today, corrected for the length of a step. |
-| A new browser | Needed, for WebGPU. | Not needed. |
-| What we write | Little at first, then six pieces that join two programs, some of them inside Kiln. | The block store and the walk along the lines of sight, in WebGL 2. |
+| "Max" and "Blend" | "Max" yes. Its "Blend" is the kind in which the front hides the back. | "Max" as today. "Blend" as today, once it is made even across copies, which is still to be worked out. |
+| What we write | Little at first, then six pieces that join two programs, some of them inside Kiln. | All of the new drawing: what is loaded and in which order, the block store, the lookup tables, the walk, what is thrown out, and the hand-over during a run. |
 | A first result | In days. | In weeks. |
-| What we depend on | A young project with one author. | The engine's inner workings, at the version we fix. |
+| What we depend on | A young project with one author. | Our own new code, which will have one author too, and the engine's inner workings at the version we fix. |
 
-
-Every row but the last three favours building inside the engine. The reason is simple: each
-requirement is something the engine already does, and Kiln would have to be taught it or be
-joined to the engine for it. What speaks for Kiln is that its drawing exists today and can be
-looked at within days, and the first look of section 8 uses it for exactly that.
+The first two rows decide it. Kiln cannot be used in the window mesoSPIM has today, and many
+tiles are both the hard part of our data and the thing Kiln lacks. The other rows are closer
+than the first version of this table made them look. What speaks for Kiln is that its drawing
+exists today and can be looked at within days, and the first look of section 8 uses it for
+exactly that.
 
 **What was set aside.**
 
@@ -411,20 +469,29 @@ and step 1 of section 8 is a trial whose purpose is to find out whether it holds
 
 ### What stays the engine's
 
-- **Loading and unpacking.** The engine's background worker fetches and unpacks chunks as it
-  does now. A chunk that has arrived stays in the computer's memory on the page, and the engine
-  keeps it there after it has sent it to the graphics card. So blocks can be cut from chunks
-  the engine already holds, and nothing about loading has to be written again.
+- **Fetching and unpacking.** The engine's worker fetches and unpacks chunks as it does now, and
+  the engine keeps a chunk's data on the page after it has sent it to the graphics card. A
+  reviewer confirmed in the engine's code that a chunk can also be loaded without getting a
+  picture of its own on the card. What changes is which chunks are asked for and in what order
+  (point 4 below). The engine's own loading for the 3D view is switched off for the tiles that
+  the new drawing takes over. One trap was found: a chunk whose loading finished after it was no
+  longer wanted stays parked in the worker, and a later request does not fetch it from there.
+  That needs a small edit to the engine, tried in step 0.
 - **Contrast and colour.** In the engine's 3D drawing, the part that turns a voxel's value into
   a colour is a small piece of its own, written by the viewer for each channel. It is called
-  once for every step. The new drawing calls the same piece, so contrast, colour and the
-  controls in the panel work as before.
-- **Putting tiles and channels together.** The engine already combines many separate draws
-  into one picture in a way that does not depend on their order: for "Max" it keeps the
-  brightest, for "Blend" it adds up with weights. Today each draw is one chunk. In the new
-  drawing each draw is one whole tile of one channel, and they are combined in the same way.
-- **The value under the pointer and the histogram for Auto contrast** keep their place in the
-  engine and read through the new lookup.
+  once for every step and fetches the value itself. The new drawing calls the same piece and
+  supplies the value from the block store, so contrast, colour and the controls in the panel
+  work as before.
+- **Putting tiles and channels together.** The engine already combines many separate draws into
+  one picture in a way that does not depend on their order. For "Max" the tiles of one channel
+  keep the brightest, and for "Blend" they add up with weights. The channels are then mixed by
+  the engine as they are today. Today each draw is one chunk. In the new drawing each draw is
+  one whole tile of one channel.
+- **Fewer pixels while the view moves.** The engine already draws the 3D picture smaller during
+  a move and enlarges it. The new drawing gets this without further work.
+- **The value under the pointer and Auto contrast** do not come from the 3D drawing at all. They
+  are read from the flat view's data, and stay as they are. What the new drawing has to provide
+  is the position under the pointer, for the double-click, and the small histogram in the panel.
 
 ### What is new
 
@@ -433,15 +500,17 @@ writer's chunks are a whole number of blocks at every copy: 16 blocks in a chunk
 image, 4 in the next copy, and exactly one from there on. So a block is always cut from a
 single chunk.
 
-**2. The block store.** A fixed number of pictures in three dimensions on the graphics card,
-each divided into slots of one block. Its size is the graphics card's share that the viewer
+**2. The block store.** One large picture in three dimensions on the graphics card, or a few
+if one cannot be made large enough (step 0 finds out), divided into places of one block
+each. Its size is the graphics card's share that the viewer
 already works out (`memory.py`, or `gpu_memory_MB` in the configuration), less what the flat
 view needs. One store is shared by all tiles and all channels, as in BigVolumeViewer, so that
 the memory goes to whatever the view needs most and a hidden channel takes none. The values
 are kept as the whole 16-bit numbers they are, and read as the nearest voxel, which is
-exactly what the engine's 3D drawing does today. The first version therefore looks the same
-as today's view wherever both show the same copy, and blocks need no extra voxels round
-their edges.
+exactly what the engine's 3D drawing does today. The first version should therefore look
+very close to today's view wherever both show the same copy, and blocks need no extra voxels
+round their edges. A block is sent to the graphics card straight from its chunk, without
+being cut out first.
 
 **3. The lookup table.** One small table for each tile and channel, with one entry for every
 block of the tile's full image. For a camera frame of 5056 x 2960 pixels that is 79 x 47
@@ -457,18 +526,24 @@ pixels of the screen than the **Detail** slider asks for. This is the slider's p
 applied at each block's own distance and not at one point for the whole view.
 
 - The writer's first smaller copies halve only the two directions of the camera image and leave
-  the direction of the light sheet alone, so a block has two or four or eight finer blocks
-  beneath it, and a voxel is not a cube. The rule measures a voxel by its largest side as seen
-  from the eye, as BigVolumeViewer does.
+  the direction along the stack alone, so a block has two or four or eight finer blocks
+  beneath it, and a voxel is not a cube. With voxels of 1 x 1 x 5 µm, the full image and the
+  next two copies all have the same largest side, so a rule that looked only at the largest
+  side could not tell them apart. The rule therefore looks at each direction of a voxel
+  separately, as seen from the eye: a block is split when a direction that the finer copy
+  would improve covers more pixels than the Detail slider asks for.
 - Close to the limit a block stays split only if its finer blocks are already loaded, as in
   Kiln, so that the picture does not flicker while you move.
-- The same rule runs on the page and in the engine's background worker, so that the worker
-  loads exactly the chunks whose blocks are wanted, nearest first. The viewer's overview for
-  many tiles already works this way: a rule that both sides obey.
+- The page applies the rule, because only the page knows which blocks are loaded, whether the
+  store is full and which blocks are empty. It sends the worker a list of the chunks that are
+  wanted, nearest to the eye first, and sends it again whenever the view changes. The viewer
+  already has a piece that tells the worker what to load in this way.
 
-**5. Coarsest first, and kept.** The coarsest copy of every tile in view is loaded before
-anything finer and is never thrown out of the store. That is what makes "never a hole" true:
-there is always something to fall back to.
+**5. Coarsest first, and kept.** The coarsest copy of every tile is loaded when a dataset is
+opened and is never thrown out. That is what makes "never a hole" true: there is always
+something to fall back to. The writer's coarsest copy of a tile is tiny, about 40 voxels
+across, so these copies are packed together in a small store of their own and do not take
+places in the main one.
 
 **6. Filling and throwing out.** When a wanted chunk has arrived, its wanted blocks are copied
 into free slots of the store and written into the lookup table. When the store is full, the
@@ -493,32 +568,36 @@ that knowledge with the image, so that an empty block is never loaded at all; "B
 steps" in section 8 takes that up.
 
 **8. The walk.** For each tile and channel, the tile's box is drawn once. Along each line of
-sight the drawing goes block by block: it looks up the block, walks through it in steps as
-long as that block's voxels, hands each value to the engine's piece for contrast and colour,
-and goes on to the next block. An empty or missing block is crossed in one stride.
+sight the drawing moves in steps. Whenever a step enters a new block, it looks that block up,
+and from then on steps as far as that block's voxels are long. Each value goes through the
+engine's piece for contrast and colour. An empty or missing block is crossed at once. This
+is one simple loop, of the kind the viewer's 3D drawing already runs today, and it is how
+Vitessce and BigVolumeViewer do it. The walk stops at the true end of the tile: the writer
+fills up the last chunk by repeating the last plane, and those planes must not be counted.
 
-**9. "Blend" that does not depend on the step.** In "Blend" each step counts in proportion to
-its length, so a coarse block walked in long steps looks the same as a fine one beside it. The
-engine today corrects for the number of steps with one number for the whole view; this becomes
-part of the walk. "Max" and "Min" need no such correction.
+**9. "Blend" that looks even across copies.** In "Blend" a coarse block walked in long steps
+has to look as dense as a fine one beside it. This is not yet worked out, and a reviewer
+showed why it is not simple. The engine today does not measure in lengths: it corrects by the
+voxel size of whichever copy it draws, and it weighs every sample by a steep function of its
+opacity. What has to be settled in step 4 is one length that everything is measured against,
+with the weighing done before the length is applied, and the same rule for the growing tile
+of a run, which stays on the engine's present drawing. The Gain slider may change its
+meaning in the process. "Max" needs no such correction.
 
 **10. Moving and still.** While the view moves, the Detail rule is relaxed, as the viewer
-already does, and no new blocks are asked for until the move ends, as in Kiln. If that is not
-enough to stay smooth, the picture can be drawn with fewer pixels during a move and enlarged.
-That needs more change in the engine and is taken up only if the measurements ask for it.
+already does, the picture is drawn with fewer pixels, as the engine already does, and no new
+blocks are asked for until the move ends, as in Kiln.
 
-**11. Quick switching between the flat view and 3D.** Three things make the click quick.
+**11. Quick switching between the flat view and 3D.** One thing makes the click quick, and it
+is cheap: the coarsest copies of all tiles are loaded when a dataset is opened, whichever
+view is showing (point 5). The first 3D picture is then there at once, and it sharpens from
+there.
 
-- The coarsest copy of every tile is put into the block store when a dataset is opened,
-  whichever view is showing. The first 3D picture is then there at once.
-- While you look at the flat view, the store is filled in the background for the place you
-  are looking at, using only what the flat view leaves over. The 3D picture is then already
-  on its way to sharp when you ask for it.
-- The flat view and the 3D view read the same chunks from the same loader. A chunk that one of
-  them has unpacked does not have to be fetched or unpacked again for the other.
-
-Whether the engine can be made to load for a panel that is not on screen has to be tried; it
-is part of step 7.
+A second thing could make it sharper sooner: filling the block store in the background while
+you look at the flat view. Two reviewers found this harder than it sounds. In a flat layout
+the engine has no 3D panel to load for, and its ready way of asking for chunks would push in
+front of the flat view. It is therefore optional, tried in step 7 only if the simple version
+feels slow, and the first thing to drop.
 
 **12. A run that is being acquired.** During a run the viewer already shows two kinds of
 tiles, and the new drawing treats them differently.
@@ -529,8 +608,13 @@ tiles, and the new drawing treats them differently.
 - **The tile that is being acquired** is not read from disk. The viewer shows it from a small
   copy that it keeps in memory and fills plane by plane (`live.py`), at most 512 voxels across
   and 256 planes deep. It is small enough to need none of this, so it stays on the engine's
-  present drawing. Both are combined in one picture by the engine, which already combines
-  separate draws without regard to their order.
+  present drawing. Both are combined in one picture by the engine, which a reviewer confirmed
+  is possible. In "Max" the two will look alike. In "Blend" they will only when point 9 is
+  settled.
+
+Two things follow. The engine's present 3D drawing stays in the viewer for good, for the
+growing tile. And a run has no overview to stand in for its tiles, so a zoomed-out view
+during a run draws every finished tile separately.
 
 ### What a frame costs
 
@@ -539,8 +623,20 @@ steps for each doubling of distance at one pixel per voxel in a panel 1000 pixel
 that at two pixels per voxel. What is new for each step is one look into the lookup table
 whenever a new block is entered. What is saved is every empty block, and the fixed work for
 every chunk. Whether this comes out faster or slower than today on the microscope computer is
-not known, and step 0 measures the part that can be measured beforehand. Every channel that
-is shown adds its own walk, so six channels cost about six times one.
+not known, and step 0 measures the part that can be measured beforehand.
+
+**Multiplied out, this is the plan's greatest risk.** Over four doublings of distance on a
+panel of 1000 x 1000 pixels, one channel needs about 1.7 billion samples for a frame at two
+pixels per voxel, and about 420 million at the coarser setting the viewer uses while the view
+moves. Every channel that is shown adds its own walk. Six channels while moving need about
+2.5 billion samples for a frame, so nearly 40 billion a second for 15 frames. The one
+measurement we have from a card like ours (section 5) was 38 to 58 milliseconds for four
+channels, which carried on gives 9 to 17 frames a second for six to eight. Whether the
+microscope computer reaches that with our kind of drawing is what step 0 has to show.
+
+**The number of tiles matters too.** Every tile of every channel is a draw of its own, and
+the engine does a fixed amount of work for each: it prepares the draw, and when the view is
+still it makes a second pass for the histogram and, in "Blend", a third for the pointer.
 
 ### What we take from others, and what we do differently
 
@@ -561,13 +657,15 @@ Different from Kiln, because of where we run:
 - **The drawing is written for WebGL 2**, as a part of the engine's own 3D drawing, and not as
   a separate program for WebGPU.
 - **Many tiles.** One lookup table and one draw for each tile and channel, combined by the
-  engine. Kiln shows one image.
-- **Loading is the engine's.** Blocks are cut on the page from chunks the engine holds. Kiln
-  cuts them in its own background workers.
+  engine. Kiln shows one image. With hundreds of tiles this is thousands of draws, which is
+  one of the first risks in section 10.
+- **Loading is the engine's.** The page decides which chunks are wanted, the engine fetches
+  and unpacks them, and their blocks are sent to the graphics card from the chunk. Kiln cuts
+  its blocks in its own background workers.
 - **Nearest voxel first, smoothing later.** Kiln smooths between voxels and pays for it with
   extra voxels round every block. We start with what the engine does today.
-- **A run that is being acquired.** When a chunk changes on disk during a run, its blocks in
-  the store have to be replaced. Kiln has nothing for this.
+- **A run that is being acquired.** Finished tiles join the store one by one, and the growing
+  tile is drawn beside them. Kiln has nothing for this.
 
 ## 8. The steps
 
@@ -581,84 +679,109 @@ dataset that the new drawing handles badly can still be looked at.
 The microscope computer comes into several steps. Tests in a container without a graphics card
 can count blocks and compare pictures, but cannot tell whether anything is smooth.
 
-### First: a look at real data, and your answer
+### First: a look at real data, and your answers
 
 - **Look side by side.** Open one of your own datasets in the 3D view of the Volume Viewer, and
   the same dataset in BigVolumeViewer. mesoSPIM can save a run as BigDataViewer HDF5, which
   Fiji opens directly. Open one tile in Kiln as well, in Edge or Chrome on the microscope
-  computer; it reads a tile as the microscope's writer saves it. These show what the method
-  makes of your data before we have written a line.
+  computer; I prepare a small folder for that. In a trial here Kiln read the description and
+  the coarsest copy of a tile from the microscope's writer correctly, but no picture could be
+  made, and the tile was not packed into larger files as the writer does by default. So this
+  is also the first real test of Kiln on our files.
 - **Three things to watch for**, which the survey names as the known weak spots of the
   method: whether you see the change from one copy to the next in "Max"; whether small bright
   structures grow dimmer with distance; and whether the dark surroundings of the specimen
   take long to load although they are empty.
 - **Say what bothers you most** in today's view. This is question 1 of section 11.
+- **Say how large a tile is, how many tiles and how many channels at once** a real
+  acquisition has. This is question 2 of section 11.
 
-This look does not hold anything up. It matters for two things: it tells us what to check
-first when the new drawing shows its first picture, and it tells us whether the cut at the
-front and the way the view turns (section 1) have to be added.
+**This look comes before step 1, and it can change the order of the work.** If small bright
+structures dim too much with distance in "Max", no drawing can repair that, because it comes
+from the way the smaller copies are made. The cure is then in the writer, copies that keep
+the brightest voxel, and it comes first. The look also tells us what to check first when the
+new drawing shows its first picture, and whether the cut at the front and the way the view
+turns (section 1) have to be added.
 
 ### Step 0. A probe on the microscope computer, and today's numbers
 
-**The probe** is a small test page, opened in the mesoSPIM window on the microscope computer.
-It touches nothing in the viewer, and it answers the questions the design cannot answer from
-here:
+**The probe** is a small test page, opened in the mesoSPIM window on the microscope computer
+and once more in Edge on the same computer, which stands for the newer window mesoSPIM will
+get. It touches nothing in the viewer. It tries the hard parts of the design on made-up data,
+before anything is built:
 
-- How large may one picture in three dimensions be on this card and in this browser, and how
-  many of them can be held? Windows is known to limit the size of a single picture on the
-  graphics card, so the store will probably be several pictures, and the probe says how large
-  each may be.
-- Does a walk of the kind section 7 describes run in the old browser at all? Its program has a
-  loop inside a loop, and the old browser on Windows is known to be fussy about such programs.
-- How long does a full panel take for a given number of steps, with a look into a table at
-  each block? This gives the number of steps per second the card can afford, and so what
-  Detail is within reach while moving and when still.
+- A block store of the full size, in 16-bit whole numbers. How large may one picture in three
+  dimensions be on this card and in this browser? If one cannot hold the whole store, the
+  drawing has to choose among several at every step, and the probe measures what that costs.
+- The walk of section 7, with three copies along one line of sight and a look into the lookup
+  table at each new block. Does the old browser accept the program, and how long does it take
+  to prepare it?
+- Six channels at once, and then eight, each a walk of its own, on a panel of 1000 x 1000
+  pixels.
+- Fifty boxes and then three hundred, each drawn for six channels, to see what many tiles
+  cost.
+- Sending blocks to the graphics card while the view turns. How long does one block take,
+  and does the picture stutter?
 
-**Today's numbers**, taken with the viewer as it is, on three or four fixed views: a whole tile
-from outside; the same tile zoomed in to a small structure near the front; the view from inside
-a large specimen; an acquisition of many tiles from far away, from a middle distance and close
+**The figure it has to reach** is proposed as 15 frames a second with six channels while the
+view moves, at the Detail the viewer uses during a move. It is yours to set (section 11).
+
+**A half-day trial inside the engine** belongs here too: loading a chunk without giving it a
+picture of its own on the graphics card, including the case a reviewer found in which a chunk
+that finished loading too late stays parked.
+
+**Today's numbers**, taken with the viewer as it is, on six fixed views: a whole tile from
+outside; the same tile zoomed in to a small structure near the front; the view from inside a
+large specimen; an acquisition of many tiles from far away, from a middle distance and close
 up. Counted in the tests: which copy is drawn, how many chunks are loaded and drawn, how much
 memory is used. Taken on the microscope computer with a real dataset: frames per second while
 turning, and seconds until the picture is sharp after a move.
 
 **The pretend dataset** of one terabyte, shaped like one large specimen, is built here too
-(section 4, point 6).
+(section 4, point 6), with the numbers of tiles and channels you have given.
 
-The probe is also opened once in Edge on the same computer, which stands for the newer
-window mesoSPIM will get. It takes minutes, and it shows how much the newer browser gains.
+**What follows from the probe:**
 
-Check: the probe's three answers are written into this plan. If the walk does not run in the
-old browser, or is far too slow there, the new drawing has to wait for the newer window, and
-the engine's own drawing stays for the old one. If it is far too slow in Edge as well, the
-route is in question before anything has been built, and we talk.
+- If it reaches the figure in today's window, the plan goes ahead as written.
+- If it reaches the figure only in Edge, the new drawing waits for the newer window, and
+  today's window keeps today's 3D view. Whether that is acceptable is question 4 of section
+  11.
+- If it does not reach the figure in Edge either, the route is in question before anything
+  has been built. Fewer channels at once, a smaller panel or a coarser picture while moving
+  may still make it acceptable, and we talk.
 
 ### Step 1. A trial: one tile, one channel, one copy, "Max"
 
-The smallest thing that has every part in it: a block store, a lookup table, and the walk, for
-a single tile of a single channel, with every block taken from the same copy. No choosing, no
-throwing out.
+The smallest thing that has every part in it, inside the engine: a block store, a lookup
+table, and the walk, for a single tile of a single channel, with every block taken from the
+same copy. Nothing is chosen and nothing is thrown out yet.
 
-This is the step that shows whether the design of section 7 fits the engine: whether blocks
-can be cut from the chunks the engine holds without those chunks also getting pictures of
-their own on the graphics card, and whether the engine's piece for contrast and colour can be
-called from the new walk unchanged.
+This step shows whether the design of section 7 fits the engine in practice: whether the
+engine's own loading for 3D can be switched off for one tile and the page's list of wanted
+chunks put in its place, and whether the engine's piece for contrast and colour can be used
+by the new walk.
 
-Check: the picture is the same, pixel for pixel, as the engine's own drawing of that copy. This
-is possible because both read the nearest voxel. Then the same on the microscope computer, with
-frames per second beside those of step 0.
+Check: a made-up volume whose right "Max" picture is known beforehand, a bright grid of
+points in a dark box, is drawn and compared with that answer, within a stated tolerance. The
+picture cannot be expected to match the engine's own drawing pixel for pixel, because the
+engine takes its samples in other places along each line of sight. A real tile is then
+compared with the engine's drawing by eye. On the microscope computer, the frame rate is
+taken for this easy case and for a hard one: a store filled to its full size.
 
-**This is the gate.** If the trial works and is not slower than today's drawing of the same
-copy, the rest is built. If it does not, the reasons are written down here and the route is
-reconsidered.
+**This is the second gate, after the probe.** If the trial works and is not slower than
+today's drawing, the rest is built. If it does not, the reasons are written down here and the
+route is reconsidered.
 
 ### Step 2. Detail by distance, and never a hole
 
-The rule that chooses blocks is switched on, on the page and in the worker. The coarsest copy
-is loaded first and kept. Finer blocks overwrite coarser ones in the lookup table as they
-arrive.
+The rule that chooses blocks is switched on. The page applies it and sends the worker a list
+of the chunks it wants. The coarsest copy is loaded first and kept. Finer blocks overwrite
+coarser ones in the lookup table as they arrive.
 
 Check: a picture in which every block is tinted by its copy, for the views of step 0. The fine
-blocks must sit in front and the coarse ones behind. A page test slows the loading down and
+blocks must sit in front and the coarse ones behind, and this is looked at from the front,
+from the side and from above, because our voxels are not cubes and the rule treats each
+direction separately. A page test slows the loading down and
 asserts that no region in view is ever empty, in the way the existing tests assert that no
 plane is ever blank. On the microscope computer: you look at the change from one copy to the
 next in "Max" on your own data (section 10, first risk). If the change shows as a line, the
@@ -670,21 +793,28 @@ random amount for every pixel, so that the line becomes a soft band. Vitessce do
 The store gets its fixed size from the graphics card's share. The longest unused block is
 thrown out when it is full, and empty blocks are marked and skipped. When the view needs more
 than the store holds, everything is drawn a notch coarser until it fits, and the 3D card says
-so.
+so. The share of the graphics card is divided here between the flat view and the store.
+
+The computer's own memory is settled here as well. A chunk of the full image is 8 MB and
+holds 16 blocks, and the engine keeps the whole chunk even if two of its blocks are wanted.
+For a full store that can be anything from 4 GB to more than 20 GB, against a limit of at
+most 8,000 MB that the flat view shares. So a chunk is let go once its wanted blocks are on
+the graphics card, and fetched again if they are needed later.
 
 Check: on the pretend dataset of one terabyte, the zoomed-in view and the view from inside
-stay within the store, the window stays alive however the view is moved, and the count of
-blocks marked empty is written down.
+stay within the store and within the computer's memory, the window stays alive however the
+view is moved, and the count of blocks marked empty is written down. On a real dataset on
+the microscope computer, the time spent loading blocks that turn out to be empty is taken.
 
 ### Step 4. "Blend"
 
-"Blend" with each step counted by its length. "Min" is not required. It is a small addition to
-the same walk and is added here if it costs no more than a day; otherwise the engine's own
-drawing keeps it.
+"Blend" made even across copies, as point 9 of section 7 describes. The rule is worked out
+here, on paper and on a test volume, before it is built. "Min" is not required and is left
+out. If "Min" is chosen in the 3D card, the engine's own drawing shows it, as today.
 
-Check: in "Blend", a test volume of even brightness looks even across a change of copy. With
-every block forced to one copy, "Blend" matches the engine's own drawing closely; it need not
-match pixel for pixel, because the correction is made differently.
+Check: in "Blend", a test volume of even brightness looks even across a change of copy, and
+the growing tile of the rehearsal looks as dense as the finished tiles beside it. You look at
+"Blend" on your own data, old and new side by side, and say whether the new one is right.
 
 ### Step 5. Several tiles and several channels
 
@@ -699,26 +829,35 @@ the frame rate and the sharpness that the store allows are written down.
 
 ### Step 6. The pointer, the double-click and Auto contrast
 
-The value under the pointer, the double-click that gives mesoSPIM a position, and the histogram
-that Auto contrast reads, all through the new lookup.
+The double-click that gives mesoSPIM a position, and the small histogram in the panel, with
+the new drawing. The value under the pointer and Auto contrast are read from the flat view's
+data and need no change.
 
 Check: the existing tests for these pass with the new drawing.
 
 ### Step 7. Quick switching between the flat view and 3D
 
-The coarsest copy of every tile goes into the store when a dataset is opened. While the flat
-view is showing, the store is filled in the background for the place in view.
+The coarsest copies of all tiles are loaded when a dataset is opened, whichever view is
+showing.
 
 Check: on the microscope computer, the time from the click to the first 3D picture and to a
 sharp one, with a dataset just opened and with one that has been looked at for a while. A
-page test asserts that the first 3D picture after a click is never empty. Moving through the
-flat view must not become slower because the store is being filled.
+page test checks that the first 3D picture after a click is never empty.
+
+Only if the time to a sharp picture is too long is the optional part tried: filling the store
+in the background while the flat view is showing (section 7, point 11). Moving through the
+flat view must then not become slower.
 
 ### Step 8. Time, and a run that is being acquired
 
-Changing the time point empties and refills the store. During a run, each tile joins the store
-when its stack is complete, and the tile that is being acquired is drawn from its small copy
-in memory by the engine's present drawing, in the same picture.
+Changing the time point keeps the picture of the old time point on screen until the coarsest
+copy of the new one has arrived, and then refills the store. During a run, each tile joins
+the store when its stack is complete, and the tile that is being acquired is drawn from its
+small stand-in in memory by the engine's present drawing, in the same picture.
+
+The viewer then reads full-size data from the disk the microscope is writing to, and uses
+the graphics card, while the acquisition runs. Whether that may slow an acquisition has to be
+measured before it is switched on by default (question 5 of section 11).
 
 Check: the rehearsal (`demo --live`) with the new drawing: finished tiles look the same during
 the run as after it, the growing tile shows as it does today, and nothing flickers when a
@@ -732,8 +871,12 @@ block. A viewer that reads it knows which blocks are empty under the present con
 without loading them. The table is a few megabytes for a terabyte, and a program that does
 not know it ignores it.
 
-This does not depend on any other step and can be tried on its own. Whether it is worth it
-is decided by step 3: if loading empty blocks once costs noticeable time, this is the cure.
+This does not depend on any other step and can be tried on its own. It matters more than it
+may seem. The smaller copies are averages, so they cannot prove that the finer blocks beneath
+them are empty, and without the table every dark chunk near the eye is loaded once, at 8 MB
+each. Whether it is worth it is decided by the timing on real data in step 3. It needs your
+word that the writer may be changed (question 7 of section 11), and data that is already
+acquired would need a pass that works the table out afterwards.
 
 ### Step 9. The controls and what they say
 
@@ -752,8 +895,8 @@ and once more in the newer window when mesoSPIM has it.
 
 ### When it is good enough
 
-The new drawing becomes the default, and the engine's own is retired, if on the views of step
-0, measured on the microscope computer:
+The new drawing becomes the default if, on the views of step 0, measured on the microscope
+computer with the channels you usually show at once (six is proposed):
 
 - the front is drawn from the finest copy when zoomed in, within the store, on a real large
   dataset as on a small one;
@@ -763,7 +906,7 @@ The new drawing becomes the default, and the engine's own is retired, if on the 
 - after a click from the flat view to 3D, the first picture is there within half a second and
   is sharp within 2 seconds;
 - during a run, the finished tiles look as they do afterwards;
-- six channels can be shown at once;
+- eight channels can be shown at once, even if more slowly;
 - the picture is never empty while it loads;
 - the change from one copy to the next does not disturb you in "Max", and "Blend" is even
   across it;
@@ -771,6 +914,9 @@ The new drawing becomes the default, and the engine's own is retired, if on the 
 
 The figures of 15 frames, half a second and 2 seconds are proposals. They are fixed, by you,
 when step 0 has shown what today's view reaches.
+
+The engine's own 3D drawing is not removed. It stays for the growing tile of a run, for
+"Min", and behind a setting for any dataset the new drawing handles badly.
 
 ## 9. The alternative: another viewer as the 3D panel
 
@@ -816,6 +962,28 @@ stands.
 
 ### Risks
 
+The first two are the most likely ways for this plan to fail. The probe of step 0 tests both
+before anything is built.
+
+- **The cost of a frame with six to eight channels.** Every channel shown is a walk of its
+  own through 16-bit data. Section 7 multiplies it out: six channels while the view moves need
+  about 2.5 billion samples for one frame on a panel of 1000 x 1000 pixels. The one published
+  measurement on a card like ours, carried on from four channels to six and eight, gives 9 to
+  17 frames a second, and it was made with the newer graphics interface, in a newer browser,
+  and with the blocks already loaded. The remedies are a coarser picture while moving, a
+  smaller panel, and hiding the channels that are not being looked at. If these are not
+  enough, the requirement of many channels at once and the requirement of a smooth view
+  cannot both be met on this card, and you would have to choose.
+- **Hundreds of tiles times several channels is thousands of draws.** The engine draws each
+  tile of each channel separately, and does a fixed amount of work for each: it prepares the
+  drawing, and when the view is still it makes a second pass for the histogram and, in
+  "Blend", a third for the pointer. With 300 tiles and 6 channels that is 1,800 draws in a
+  frame. Seen from far away, the overview picture stands in for the tiles, but a run that is
+  being acquired has no overview, so for a live view this is the normal case. The remedies
+  are to skip the extra passes for tiles in the new drawing, to draw only the tiles in view,
+  and, if that is not enough, to draw all tiles of a channel in one pass, which is a larger
+  change to the engine.
+
 - **Fine bright structures grow dimmer with distance in "Max".** The writer makes each smaller
   copy by averaging (`ds2_mean_uint16` in its code), so a bright spot the size of one voxel
   keeps a quarter or an eighth of its brightness in the next copy. "Max" shows the brightest
@@ -839,38 +1007,60 @@ stands.
   known. The probe of step 0 is there to find out before anything is built. The newer window
   that mesoSPIM will get replaces that browser with a current one and takes this risk away
   (section 11).
-- **The speed of the walk.** One walk for a whole tile takes about as many steps as today's
-  drawing, with a lookup added. If that is too slow while moving, the answers are a coarser
-  Detail during a move, which the viewer already has, and fewer pixels during a move, which
-  needs more change in the engine.
-- **Memory in the computer, not on the card.** Blocks are cut from chunks that the engine holds
-  in the computer's memory. Close up, a chunk of the full image is 8 MB for 16 blocks, and all
-  of it is held even if two blocks are wanted. The engine's limit for the computer's memory
-  (an eighth of it, at most 8,000 MB) therefore still matters, and has to be watched in step 3.
+- **Our voxels are not cubes.** A plane is often several times further from the next than a
+  pixel is wide, and the writer's first smaller copies halve only the two directions of the
+  camera image. The rule that chooses a copy therefore looks at each direction of a voxel
+  separately (section 7, point 4). It has not been tried, and the view from the side is where
+  it would go wrong. Step 2 checks it from three directions.
+- **"Blend" is not yet defined across copies.** The engine's own "Blend" corrects by the
+  voxel size of the one copy it draws. With several copies along one line of sight, and with
+  the growing tile of a run on the engine's present drawing beside them, one rule has to hold
+  for all. Step 4 works it out. The Gain slider may then mean something slightly different
+  from today, and a picture set up in "Blend" before may look brighter or darker after.
+- **Memory in the computer, not on the card.** A chunk of the full image is 8 MB and holds 16
+  blocks, and the engine keeps all of it even if two blocks are wanted. For a full store that
+  is between 4 GB and more than 20 GB, against the engine's limit for the computer's memory
+  (an eighth of it, at most 8,000 MB), which the flat view shares. Step 3 lets a chunk go once
+  its wanted blocks are on the graphics card. The price is that such a chunk is read from disk
+  again when its other blocks are needed.
+- **The viewer's share of the card needs a large computer.** The viewer limits the card's
+  share to half of what it may use of the computer's memory, so the full 4,000 MB is only
+  given on a computer with at least 64 GB. How much the microscope computer has is question 3
+  of section 11.
 - **Chunks that are held twice on the card.** A chunk that the flat view shows has its own
   picture on the graphics card, and its blocks may be in the store as well. The share has to
   be divided between the two, and how is settled in step 3.
-- **Many tiles at a middle distance** mean dozens of lookup tables and draws. If that is slow,
-  a second overview at a middle size is the next thing to try.
+- **Empty surroundings are loaded once.** The smaller copies are averages, so a dark coarse
+  block does not prove that the finer blocks beneath it are dark. Without the table from the
+  writer, every chunk near the eye is fetched once to find out. On a network drive that may
+  be the longest wait in the whole view.
+- **Reading during a run.** The viewer would read full-size data from the disk the microscope
+  is writing to, and use the graphics card, while an acquisition runs. Whether that can slow
+  an acquisition is not known, and it is measured in step 8 before it becomes the default.
 - **Many channels and 16 bits together cost sharpness and speed.** Both are required. They
   share one store, so six channels are each about half as sharp, in each direction, as one
   alone, and every channel shown adds a walk to each frame. The remedies are a larger share
   for the viewer, and hiding the channels that are not being looked at. Step 5 measures it.
-- **Filling the store while the flat view is showing** may slow the flat view, or may not be
-  possible without more change to the engine than expected. Step 7 is for this. If it fails,
-  the first 3D picture after a click is the coarsest copy, and it sharpens from there.
-- **A run that is being acquired.** Two ways of drawing share one picture during a run: the
-  new one for finished tiles and the engine's present one for the growing tile. Where the two
+- **The first 3D picture after a click is coarse.** Quick switching rests on the coarsest
+  copies, so the picture starts coarse and sharpens. Filling the store beforehand, while the
+  flat view is showing, would shorten that, but the engine has no ready way to do it without
+  pushing in front of the flat view. It is tried only if step 7 shows that it is needed.
+- **Two ways of drawing stay, for good.** During a run the new drawing shows the finished
+  tiles and the engine's present one shows the growing tile, in one picture. Where the two
   meet they must look alike in "Max" and in "Blend". Step 8 is for this, and until it is done
-  the engine's own drawing is used during a run.
+  the engine's own drawing is used during a run. Both drawings have to be tested and kept
+  working from then on.
 - **Edits to the engine have to be carried along.** Each edit is tied to a piece of the
   engine's text and fails loudly when the engine changes, as the existing ones do. This route
   adds more of them than anything before it, and more to carry when the engine is updated.
 - **The complaint may be something else.** If what feels wrong is the cut at the front or the
   way the view turns (section 1), none of this helps with it, and it has to be added.
-- **The estimates are rough.** Steps 0 and 1 look like one to two weeks. The whole plan looks
-  like two to three months of work with its tests. Both are guesses, and step 1 will tell more,
-  because it touches every part once.
+- **The estimates are rough.** The first look, step 0 and step 1 look like two to three
+  weeks. The whole plan looks like three to six months of work with its tests. My first guess
+  was two to three months; a reviewer put it at four to six and named what I had left out:
+  about ten visits to the microscope computer, the testing of two drawings in two browsers
+  and two projections, the table from the writer, and any reserve. All of these are guesses,
+  and step 1 will tell more, because it touches every part once.
 
 ### What comes later, and is not part of this plan
 
@@ -889,7 +1079,8 @@ The new drawing makes these possible. Each would be a plan of its own.
   does not do.
 - **Smoothing between voxels.** It needs either extra voxels round every block, as Kiln has,
   or more work at every step.
-- **Fewer pixels, sharpened over several frames**, as Kiln does, for a calmer picture.
+- **Sharpening over several frames**, as Kiln does, for a calmer picture. Drawing fewer
+  pixels while the view moves is already in the engine.
 - **Asking only for blocks that a line of sight really reaches**, which matters once the front
   can hide the back.
 
@@ -905,7 +1096,8 @@ The new drawing makes these possible. Each would be a plan of its own.
 - **A minimum projection is not required.** You are not sure it is needed.
 - **"Max" and "Blend" both have to work properly.**
 - **mesoSPIM will get a current browser under the viewer**, by a move to Qt6 or by pywebview.
-  Which of the two is not settled. This plan works with either, and with today's window.
+  Which of the two is not settled. This plan is meant to work with either, and with today's
+  window; whether today's window is fast enough is what the probe of step 0 finds out.
 - **Both kinds of terabyte have to work**: one large specimen without time points, and a run
   of many time points. The large specimen is the hard case for 3D and sets the design. A run of
   many time points is shown one time point at a time; what it needs is in the plan for large
@@ -935,9 +1127,9 @@ files. Two things follow.
 
 ### Qt6 or pywebview
 
-Both give the viewer a current browser. The route of this plan does not need one, but it gains
-from one: the walk is a long program for the graphics card, and a current browser runs such
-programs more reliably than the one of 2020 in today's window. This is what each means for
+Both give the viewer a current browser. The route of this plan is meant to work without one, but
+it gains from one: the walk is a long program for the graphics card, and a current browser runs
+such programs more reliably than the one of 2020 in today's window. This is what each means for
 the viewer; the rest of mesoSPIM is not weighed here.
 
 **Qt6.** Qt is the toolkit the mesoSPIM windows are built with, and the browser inside the
@@ -975,28 +1167,51 @@ is enough to compare the old browser with a new one in step 0.
 1. **What bothers you most** in the 3D view today: that close-ups are not sharp, that it is
    slow or runs out of memory, that parts are missing while it loads, the look of "Blend", or
    the way the view cuts away the front and turns about one point?
-2. **Should "Blend" one day hide what lies behind?** Today, and after this plan, the front does
-   not hide the back in either projection. For reference, what the three projections show:
-   - *Max* shows, for every pixel, the brightest voxel that lies behind it. Fine bright
-     structures stand out and nothing is ever hidden, but there is little sense of what is in
-     front and what is behind. It is the maximum projection a microscopist knows.
-   - *Blend* adds up every voxel behind a pixel, as strongly as the Gain slider says. Thick or
-     dense regions then look heavier than thin ones, which gives more sense of a body, and a
-     dim haze can wash the picture out.
-   - *Min* shows the darkest voxel, for specimens that are dark on a bright ground.
+2. **How large is a tile, how many tiles, and how many channels at once?** This decides how
+   many separate draws a frame has, between roughly 170 and 1,800, and how the pretend
+   dataset is shaped. For channels the plan assumes six as usual and up to eight; say if it
+   should be more, because the memory for each channel shrinks as their number grows.
+3. **How much memory does the microscope computer have?** The viewer's share of the graphics
+   card depends on it (section 4).
+4. **If today's mesoSPIM window cannot run the new drawing fast enough**, is it acceptable
+   that it keeps today's 3D view until the newer window comes?
+5. **May the viewer read full-size data and use the graphics card during a run**, if there is
+   any chance that it slows the acquisition? Or should the live view stay with the coarse
+   copies until that has been measured?
+6. **What is the usual distance between planes, and from which side do you usually look?**
+   The rule that chooses copies has to be right for voxels that are not cubes.
+7. **May the writer be changed**, for the small table of empty blocks and perhaps for copies
+   that keep the brightest voxel? And what about data that is already acquired?
+8. **How many sessions at the microscope computer can you give?** The plan needs about ten.
+9. **Which figures should be reached?** For the probe of step 0, 15 frames a second with six
+   channels while the view moves is proposed. For "good enough", section 8 proposes 15 frames
+   a second while turning, half a second to the first 3D picture after a click, and 2 seconds
+   until sharp. They are yours to set.
+10. **Does such data lie on a local disk or on a network drive** when it is looked at?
+11. **Qt6 or pywebview**, and roughly when?
+12. **Should "Blend" one day hide what lies behind?** Today, and after this plan, the front
+    does not hide the back in either projection. For reference, what the three projections
+    show:
+    - *Max* shows, for every pixel, the brightest voxel that lies behind it. Fine bright
+      structures stand out and nothing is ever hidden, but there is little sense of what is
+      in front and what is behind. It is the maximum projection a microscopist knows.
+    - *Blend* adds up every voxel behind a pixel, as strongly as the Gain slider says. Thick
+      or dense regions then look heavier than thin ones, which gives more sense of a body,
+      and a dim haze can wash the picture out.
+    - *Min* shows the darkest voxel, for specimens that are dark on a bright ground.
 
-   A view in which the front hides the back, like a solid object, is under "what comes later"
-   in section 10. Kiln has one, and the first look lets you see it on your own data.
-3. **How large is a tile, how many tiles, and how many channels at once?** The pretend dataset
-   should be shaped like a real one. For channels the plan assumes up to eight at once; say if
-   it should be more, because the memory for each channel shrinks as their number grows.
-4. **Does such data lie on a local disk or on a network drive** when it is looked at?
-5. **Which figures should "good enough" use?** Section 8 proposes 15 frames per second while
-   turning, half a second to the first 3D picture after a click, and 2 seconds until sharp.
-   They are yours to set.
-6. **Qt6 or pywebview**, and roughly when?
+    A view in which the front hides the back, like a solid object, is under "what comes
+    later" in section 10. Kiln has one, and the first look lets you see it on your own data.
 
-Question 1 is part of the first look. The others do not hold up steps 0 and 1.
+Questions 1 and 2 are part of the first look and come before step 1. Questions 3 and 4 are
+needed to read the result of the probe in step 0. Questions 5 to 8 are needed by the step
+they belong to, which is step 8, step 2, the table from the writer, and the planning of the
+visits. The others do not hold anything up.
+
+**Two judgments are also yours.** The reviewers advise that the first look should be a
+condition for starting, and the plan now treats it so. And filling the store in the
+background while the flat view shows is marked as optional; under "don't overfit" I would
+leave it out until the simple version has been seen.
 
 ## Sources
 
@@ -1044,5 +1259,8 @@ Question 1 is part of the first look. The others do not hold up steps 0 and 1.
   the default settings (`VolumeViewerOptions.java`). The program was not run.
   The BigDataViewer paper describes the loading of coarse copies first and the stand-ins
   (<https://arxiv.org/pdf/1412.0488>).
-- Residency Octree, found by a search and not read or tried
+- The Residency Octree paper, read for its design and its measurements on a GTX 1080; the
+  program was not tried
   (<https://vcg.seas.harvard.edu/publications/20231023-residency-octree>).
+- The second review, by three independent readers, with what each verified in the code:
+  [`volume-viewer-3d-plan-review-2.md`](volume-viewer-3d-plan-review-2.md).

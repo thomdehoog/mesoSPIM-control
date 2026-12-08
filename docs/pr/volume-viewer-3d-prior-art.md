@@ -4,9 +4,13 @@ Written on 2026-12-08, for the plan in [`volume-viewer-3d-plan.md`](volume-viewe
 Nothing in this file is built.
 
 A note on when this was written. During the survey the plan had another viewer, Kiln, in the
-3D panel beside Neuroglancer, and the lines "Where we stand" below compare each idea with
-Kiln and BigVolumeViewer for that reason. The plan has since gone back to building the method
-inside Neuroglancer. The ideas apply all the same; the last section says how.
+3D panel beside Neuroglancer. The plan has since gone back to building the method inside
+Neuroglancer. The lines "Where we stand" below were rewritten for that: each says what Kiln
+and BigVolumeViewer do, and what the plan does with the idea. The section "What this changes
+in the plan", near the end, gathers it.
+
+It was written by Claude, an AI assistant, for the developer of this fork of mesoSPIM. "I" is
+the assistant and "you" is the developer.
 
 The question behind it came from you: before we build or adopt anything, which ideas have
 others already worked out for showing a volume that does not fit into memory? We are happy to
@@ -87,9 +91,9 @@ sight notes which blocks it passed through, and only those are loaded. Blocks hi
 something solid are then never fetched. The survey calls this the most important step of the
 last fifteen years **[read]**.
 *Where we stand:* Kiln has it, and so do Vitessce, Tuvok and Voreen **[read]**.
-BigVolumeViewer works the blocks out from the shape of the view instead. In "Max" nothing
-hides anything, so the gain is smaller there than in a view where the front hides the back
-**[ours]**.
+BigVolumeViewer works the blocks out from the shape of the view instead, and so does the
+plan. In "Max" nothing hides anything, so the gain is smaller there than in a view where the
+front hides the back **[ours]**. The plan keeps it under "what comes later".
 
 **A loading order made of several things at once.** Mature map viewers do not load "nearest
 first" only. Cesium ranks by distance, by how close a piece is to the middle of the screen, by
@@ -101,25 +105,30 @@ from the middle of the depth outwards and not from the front, because nothing in
 specimen hides what lies behind **[read]**.
 *Where we stand:* Kiln orders by distance and has a careful order for the very first picture
 **[read]**. BigVolumeViewer has a note in its code that an order is still to be done **[read]**.
-Middle-of-the-screen-first would be a small addition.
+The plan loads the coarsest copies first and then the nearest blocks.
+Middle-of-the-screen-first would be a small addition, and is under "what comes later".
 
 **Sharp in the middle first.** Cesium asks for less sharpness near the edge of the screen until
-the middle is done **[read]**. *Where we stand:* neither has it. Cheap, and it suits a
-microscope user who looks at the middle of the picture.
+the middle is done **[read]**. *Where we stand:* neither Kiln nor BigVolumeViewer has it, and
+the plan does not either. It is cheap, and it suits a microscope user who looks at the middle
+of the picture.
 
 **A complete medium picture before the final one.** Cesium first loads what a screen of a third
 the height would need, and only then the rest **[read]**. This sits between "the coarsest copy
-first" and "everything". *Where we stand:* neither has it. Worth trying if the wait between the
-coarse picture and the sharp one feels long.
+first" and "everything". *Where we stand:* neither has it, and the plan does not either. It is
+worth trying if the wait between the coarse picture and the sharp one feels long.
 
 **Do not ask for what will be stale, and cancel what is.** Requests are held back while the
 view moves, start a fraction of a second after it stops, and are cancelled when their block is
 no longer wanted **[read]** for Cesium and deck.gl.
-*Where we stand:* Kiln does all three **[read]**.
+*Where we stand:* Kiln does all three **[read]**. The plan makes no new requests during a
+move, and its list of wanted chunks replaces the one before, so what is no longer wanted is
+dropped.
 
 **Go straight to the wanted copy.** When you zoom in deeply, the intermediate copies are
 skipped, and the coarse copy stays as the stand-in **[read]** for Cesium.
-*Where we stand:* Kiln's rule already asks for the wanted copy directly **[read]**.
+*Where we stand:* Kiln's rule already asks for the wanted copy directly **[read]**, and the
+plan's rule does the same.
 
 ### 2. What to do when the store is full
 
@@ -138,14 +147,15 @@ ranks higher. This stops two groups of blocks from pushing each other out for ev
 **[read]** for Cesium's volume code and for Neuroglancer.
 
 *Where we stand:* Kiln throws out the block unused for longest and protects the newest
-**[read]**. With its present limit of 1,000 blocks for a channel, a full store will be the
-normal case on our data, so this matters. It is the first thing to watch in the trial of
-step 1, and the remedy is known.
+**[read]**, and with its limit of 1,000 blocks for a channel a full store would be the normal
+case on our data. The plan takes BigVolumeViewer's remedy: when the view needs more than the
+store holds, everything is drawn a notch coarser until it fits, with a margin against
+flipping back and forth (section 7, point 6, and step 3).
 
 ### 3. Hiding the change from one copy to the next
 
 Everybody has this problem. Kiln lists it among its known problems, and the literature calls it
-unsolved in general **[read]**. Three partial cures exist.
+unsolved in general **[read]**. Five partial cures exist.
 
 **Mix two copies instead of switching.** Each point is drawn as a mixture of the two nearest
 copies, sliding from one to the other with distance. GigaVoxels and the petascale paper do
@@ -166,9 +176,10 @@ band of fine grain instead of a line **[read]**. This costs nothing.
 project replaces a region only when all its finer blocks have arrived, so that a region never
 shows a patchwork of two copies **[read]**.
 
-*Where we stand:* neither viewer mixes copies. Whether the change disturbs you is a question
-for the first look. If it does, mixing two copies is the known cure, and it would be a change
-to Kiln's drawing.
+*Where we stand:* neither Kiln nor BigVolumeViewer mixes copies. Whether the change disturbs
+you is a question for the first look. If it does, the plan first tries the soft band, which
+costs nothing (step 2). Mixing two copies is the fuller cure, and is under "what comes
+later".
 
 ### 4. "Max" and copies made by averaging
 
@@ -252,7 +263,10 @@ still **[read]**. VVDViewer shortens its time for a frame as the mouse moves fas
 limits how much it sends to the graphics card in one frame, in megabytes and in milliseconds
 **[read]**. The quality then follows the graphics card that is really there, not a setting.
 
-*Where we stand:* Kiln has the second. The first and the fourth are additions to Kiln if the
+*Where we stand:* Kiln draws fewer pixels while moving and builds a calmer picture when
+still. Neuroglancer already draws fewer pixels while the view moves, so the plan's drawing
+gets that without extra work (section 7, point 10). A fixed time for each frame, and quality
+that follows the measured frame rate, are under "what comes later", for the case that the
 frame rate on the microscope computer is uneven.
 
 ### 7. Many channels, and time
@@ -266,15 +280,18 @@ matter most **[read]**. Its own stated limit is memory that grows with the numbe
 load the next frames of a volume ahead **[read]** and **[summary]**. Kiln shows one time point
 and loads nothing ahead **[read]**.
 
-*Where we stand:* four channels at once is Kiln's limit. If mesoSPIM runs need more, this paper
-is where the method is described.
+*Where we stand:* four channels at once is Kiln's limit. More than four are required of us,
+and the plan follows this paper in using one store for all channels. The paper's own timings
+are also the plan's warning: 14 milliseconds for a frame with one channel grew to between 38
+and 58 with four, on a card like ours.
 
 ### 8. Many volumes at once
 
 BigVolumeViewer shows many volumes together, each with its own lookup table and all sharing
-one store **[read]**. That is exactly an acquisition of many tiles. Kiln shows one volume,
-which is why the plan needs a supplier that presents the tiles as one. No other viewer in this
-survey was found to draw many tiles at once in this way.
+one store **[read]**. That is exactly an acquisition of many tiles, and it is the arrangement
+the plan takes. Kiln shows one volume, so with Kiln the tiles would first have to be
+presented as one. No other viewer in this survey was found to draw many tiles at once in
+this way.
 
 ## What commercial programs say about themselves
 
@@ -315,7 +332,8 @@ and change with credit). I checked the main points of this one myself.
   back, for up to seven channels **[read]**.
 - It reads OME-Zarr **[read]**.
 - Its camera can be kept in step with a Neuroglancer view shown beside it, by the project's
-  own list of changes **[read]**. That is the arrangement our plan describes.
+  own list of changes **[read]**. That is the arrangement of the plan's alternative: another
+  viewer as the 3D panel beside Neuroglancer (section 9 of the plan).
 - **Its limits for us:** the block store is 8-bit. 16-bit data is squeezed into 8 bits using a
   range taken from the overview **[read]**, so a contrast range chosen later in the viewer
   works on 256 steps and not on 65,536. Copies larger than 16,384 x 16,384 x 4,096 voxels are
@@ -377,25 +395,27 @@ data ever reaches a viewer. All three ideas below help whichever program draws t
    the writer's present layout they would add about a third to the size on disk **[ours]**. This
    is only worth doing if the first look shows that the dimming of small bright structures
    disturbs you.
-3. **Pieces on disk that match the blocks that are drawn.** Kiln needs eight chunks for each
-   block with our layout, because of the extra voxel round a block. Whether that matters is
-   measured in step 1. If it does, the supplier we write for many tiles can put blocks together
-   more cleverly, and nothing in the files has to change.
+3. **Pieces on disk that match the blocks that are drawn.** The writer's chunks are 256 x 256
+   voxels across and 64 planes deep, so one chunk holds 16 blocks, and all of it is loaded
+   even when two blocks are wanted. Whether that matters is measured in step 3 of
+   the plan. Nothing in the files has to change for the plan to work.
 
-A fourth idea, an **8-bit copy for display**, would halve the memory and double the sharpness
-for the same graphics card. It is set aside for now, because the contrast range could then no
-longer be changed freely in the viewer.
+A fourth idea, an **8-bit copy for display**, would halve the memory, so that twice as many
+blocks fit on the same graphics card. It is set aside for now, because the contrast range could
+then no longer be changed freely in the viewer.
 
 ## What this changes in the plan
 
 The survey was written while the plan had another viewer, Kiln, in the 3D panel beside
 Neuroglancer. After it, four requirements were named: 16-bit values, more than four channels
 at once, quick switching between the flat view and 3D, and a 3D view that is good during a
-run. With them the plan went back to building the method inside Neuroglancer, and the survey
-serves that route as follows.
+run. The plan then went back to building the method inside Neuroglancer. The second review
+found that two reasons carry that choice: Kiln cannot run in today's mesoSPIM window, and
+many tiles are what Kiln lacks. The survey serves the route as follows.
 
-- **It confirms the method.** What the plan builds is what the field settled on, and it has
-  been measured in a browser on a graphics card like ours.
+- **It confirms the method.** What the plan builds is what the field settled on. It has been
+  measured in a browser on a graphics card like ours, though with the newer graphics
+  interface, and the measurement is fast for one channel and slow for four.
 - **It gives us something to read while we write.** Vitessce's accelerated 3D view is this
   method written for WebGL 2, the graphics interface Neuroglancer uses, under a licence that
   allows reuse. Kiln and BigVolumeViewer are the other two.
