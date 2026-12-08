@@ -51,6 +51,7 @@ import {
 } from "./camera.js";
 import { autoStep, isAuto, operatorMoved, setAuto, watchContrast } from "./contrast.js";
 import { blocks } from "./engine/blocks.js";
+import { graphicsCard, measure } from "./measure.js";
 import { landed, landedAnywhere } from "./engine/landed.js";
 import { applyLayers, timePoints, watchRetiring } from "./layers.js";
 import { overviewRules, watchOverviews } from "./overview.js";
@@ -131,16 +132,6 @@ function buildViewer(ui) {
 
 /** What the page's graphics say they are drawn by: the name of the graphics card, or of
  * the program standing in for one. Empty when the browser does not tell. */
-function graphicsCard(viewer) {
-  try {
-    const gl = viewer.display.gl;
-    const names = gl.getExtension("WEBGL_debug_renderer_info");
-    return names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL) ?? "") : "";
-  } catch {
-    return "";
-  }
-}
-
 const MOST_FETCHES = 8;
 // Decoded image data that may be in flight at once, in bytes.
 const FETCH_BUDGET = 250e6;
@@ -468,6 +459,8 @@ async function main() {
     fit: () => fitEverything(viewer),
     live: () => followAgain(viewer),
     layout: () => layoutOf(viewer),
+    // Measures how quickly the 3D view is drawn (see measure.js).
+    measure: (options) => measure(viewer, options),
   };
   await follow(viewer, first);
 }

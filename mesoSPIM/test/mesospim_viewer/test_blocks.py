@@ -22,6 +22,7 @@ The sums behind the drawing have a check of their own that needs no browser
 
 from __future__ import annotations
 
+import re
 import shutil
 import struct
 import subprocess
@@ -410,6 +411,58 @@ def test_the_drawing_row_is_not_there_unless_the_trial_was_asked_for(pages, view
     assert page.locator(".card.volume").is_visible()
     assert not page.locator(".card.volume .row.drawing").is_visible()
     assert not page.locator(".card.volume .blocks-reading").is_visible()
+    assert not page.locator(".card.volume .row.speed").is_visible()
+    assert not errors, errors
+
+
+DIRECTION = "() => Array.from(window.viewer.perspectiveNavigationState.pose.orientation.orientation)"
+
+
+@slow_without_a_graphics_card
+def test_the_speed_of_both_drawings_can_be_measured(pages, viewers, sheet):
+    """The measurement turns the specimen in each drawing, counts the pictures, and
+    puts the view back as it was.
+
+    The numbers themselves mean nothing on a computer without a graphics card. What
+    is checked is that every number is there and makes sense, and that the view is
+    left the way it was found."""
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=64)
+    view.add(sheet[0], layer="sheet")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    _settled(page)
+    before = page.evaluate(DIRECTION)
+
+    report = page.evaluate("() => window.mesospim.measure({ seconds: 1 })")
+    assert list(report["drawings"]) == ["standard", "blocks"]
+    assert report["screenPerSecond"] > 0 and report["largest3dTexture"] >= 256
+    assert report["view"][0] > 0 and report["view"][1] > 0
+    for name, result in report["drawings"].items():
+        assert result["pictures"] >= 2, (name, result)
+        assert 0 < result["perSecond"] <= report["screenPerSecond"] * 1.5, (name, result)
+        assert result["pictureMs"] > 0 and result["longestWaitMs"] > 0, (name, result)
+        assert result["completeMs"] is not None and result["afterSwitchMs"] is not None, (name, result)
+    assert report["drawings"]["blocks"]["store"]["drawn"]["blocks"] == 1
+    # The view is as it was: the same drawing, seen from the same direction.
+    assert page.evaluate(STATUS)["enabled"] is True
+    assert np.allclose(page.evaluate(DIRECTION), before, atol=1e-6)
+
+    # The button in the 3D card does the same, and writes a line for each drawing.
+    page.click('.card.volume button[data-action="measure"]')
+    reading = page.locator(".card.volume .speed-reading")
+    lines = until(lambda: reading.inner_text().splitlines(), lambda lines: len(lines) == 2 and lines[1].startswith("Blocks: "), timeout_s=120)
+    for line, name in zip(lines, ("Standard", "Blocks")):
+        assert re.fullmatch(
+            name + r": [\d.]+ pictures? a second while turning( \(as many as the screen shows\))?, \d+ ms for one picture, "
+            r"complete [\d.]+ s after letting go\.",
+            line,
+        ), line
+    assert page.locator('.card.volume button[data-action="measure"]').is_enabled()
+    assert np.allclose(page.evaluate(DIRECTION), before, atol=1e-6)
+    # In the flat view there is nothing to turn, and the measurement says so.
+    page.evaluate("() => window.viewer.layout.restoreState('xy')")
+    told = page.evaluate("() => window.mesospim.measure({ seconds: 1 })")
+    assert "3D" in told["problem"]
     assert not errors, errors
 
 

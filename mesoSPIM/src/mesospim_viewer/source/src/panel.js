@@ -28,6 +28,7 @@ import { SidePanel } from "neuroglancer/unstable/ui/side_panel.js";
 import { TrackableSidePanelLocation } from "neuroglancer/unstable/ui/side_panel_location.js";
 import { frameBounds, framing, layoutOf, setLayout, volumeDrawing } from "./camera.js";
 import { blocks } from "./engine/blocks.js";
+import { measure, measuredSaid } from "./measure.js";
 import { stateWords, tileMapper, tileOutlines, watchPicture } from "./tilemap.js";
 import { about, onLayersChanged, timePoints } from "./layers.js";
 import { atRest, onAutoChanged, onRest } from "./contrast.js";
@@ -622,7 +623,41 @@ function volumeCard(viewer, fit) {
   card.appendChild(drawingRow);
   const blocksReading = element("p", "hint blocks-reading", "");
   card.appendChild(blocksReading);
+  // Also on trial: a measurement of how quickly each drawing is, on this computer
+  // and this specimen. It is how the two drawings are compared at the microscope.
+  const measureButton = textButton(
+    "Measure",
+    null,
+    "Turns the specimen for a few seconds in each drawing and counts the pictures. The view is put back afterwards.",
+  );
+  measureButton.dataset.action = "measure";
+  // The button sits in the same frame as the choices above it, so that it looks like them.
+  const measuring = element("div", "segmented");
+  measuring.appendChild(measureButton);
+  const speedRow = labelled("Speed", measuring);
+  speedRow.classList.add("speed");
+  card.appendChild(speedRow);
+  const speedReading = element("p", "hint speed-reading", "");
+  speedReading.hidden = true;
+  card.appendChild(speedReading);
+  measureButton.addEventListener("click", async () => {
+    measureButton.disabled = true;
+    speedReading.hidden = false;
+    const say = (text) => {
+      speedReading.textContent = text;
+    };
+    try {
+      say(measuredSaid(await measure(viewer, { say })).join("\n"));
+    } catch (error) {
+      console.warn("the 3D view could not be measured", error);
+      say("The measurement did not finish. The browser's console says why.");
+    }
+    measureButton.disabled = false;
+    reflect();
+  });
   const readBlocks = () => {
+    speedRow.hidden = !blocks.offered;
+    if (!blocks.offered) speedReading.hidden = true;
     drawingRow.hidden = !blocks.offered;
     blocksReading.hidden = !blocks.offered || !blocks.enabled;
     for (const [name, button] of drawingButtons) button.classList.toggle("on", (name === "blocks") === blocks.enabled);
