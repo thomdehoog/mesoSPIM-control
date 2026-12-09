@@ -1346,6 +1346,14 @@ Not checked, because it needs a graphics card or real data:
 
 ### What comes next
 
+A step in between was added on 2026-12-09, because a Windows computer is not at hand yet and a
+Mac with a graphics card is. mesoSPIM is to move to Qt6, so the rehearsal was run in a Qt6
+window (PyQt6-WebEngine 6.140, Chromium 140) on the same Linux machine: all nine steps and a
+saved acquisition pass, with no change to the drawing. Before that only the Qt5 window had
+been tried. `BLOCKS_CHECK_MAC.md` describes the try on the Mac. It gives the first numbers on
+a real graphics card, and shows how the store behaves when the image is larger than the store.
+It cannot show the Windows graphics path, which stays for the microscope computer.
+
 The trial on the microscope computer. `BLOCKS_CHECK.md` in `mesoSPIM/test/mesospim_viewer`
 lists what to bring and what to look at, and
 `python -m mesoSPIM.test.mesospim_viewer.blocks_rehearsal --data <an acquisition>` does most of

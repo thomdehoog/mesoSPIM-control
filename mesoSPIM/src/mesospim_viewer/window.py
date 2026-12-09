@@ -358,12 +358,31 @@ def main(argv: list[str] | None = None) -> int:
         help="open the first folder as a dataset even if it looks like a data folder: "
         "its acquisitions are listed, and none that starts later is followed",
     )
+    parser.add_argument(
+        "--blocks",
+        action="store_true",
+        help="offer the 3D view's drawing from blocks, which is on trial, and start with it; "
+        "mesoSPIM itself switches it on from its configuration file instead",
+    )
+    parser.add_argument(
+        "--block-memory-mb",
+        type=int,
+        default=None,
+        help="with --blocks: how much of the graphics card the block store may fill (1024 when left out)",
+    )
     args = parser.parse_args(argv)
     qt = _qt()
     app = qt.QtWidgets.QApplication.instance() or qt.QtWidgets.QApplication(sys.argv)
     paths = [Path(path).expanduser() for path in args.paths]
     watched = paths[0] if paths and not args.open and is_data_folder(paths[0]) else None
-    window = make_window_class()(watched)
+    viewer = None
+    if args.blocks:
+        # The same viewer the window makes for itself, with the trial drawing switched on.
+        trial = {"block_drawing": True}
+        if args.block_memory_mb:
+            trial["block_memory_mb"] = args.block_memory_mb
+        viewer = Viewer(ui="simple", gpu_memory_mb="auto", system_memory_mb="auto", **trial)
+    window = make_window_class()(watched, viewer=viewer)
     for path in paths:
         if path != watched:
             window.open(path)

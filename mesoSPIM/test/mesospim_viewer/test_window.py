@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -469,3 +470,40 @@ def test_closing_the_window_stops_its_viewer(tmp_path, qt_app):
     assert not window.timer.isActive()
     with pytest.raises(OSError):
         get(url + "api/state")
+
+
+class _OnlySomeQt:
+    """Stands in for the viewer's Qt names, so the choice can be tested without Qt."""
+
+    BINDINGS = ("PyQt5", "PyQt6", "PySide6", "PySide2")
+    installed = ("PyQt5", "PyQt6")
+
+    def __init__(self, binding):
+        if binding not in self.installed:
+            raise ImportError(f"No module named {binding!r}")
+        self.binding = binding
+
+
+def test_the_viewer_takes_the_qt_it_is_told_or_the_one_already_in_use(monkeypatch):
+    from mesoSPIM.src.mesospim_viewer import viewer
+
+    monkeypatch.setattr(viewer, "_Qt", _OnlySomeQt)
+    monkeypatch.delenv("MESOSPIM_VIEWER_QT", raising=False)
+    for name in _OnlySomeQt.BINDINGS:
+        monkeypatch.delitem(sys.modules, f"{name}.QtWidgets", raising=False)
+    assert viewer._qt().binding == "PyQt5", "with nothing said, what mesoSPIM uses today"
+
+    monkeypatch.setitem(sys.modules, "PyQt6.QtWidgets", object())
+    assert viewer._qt().binding == "PyQt6", "a host that already runs Qt6 is followed"
+
+    monkeypatch.setenv("MESOSPIM_VIEWER_QT", "PyQt5")
+    assert viewer._qt().binding == "PyQt5", "what the environment variable names comes first"
+
+    monkeypatch.setenv("MESOSPIM_VIEWER_QT", "PySide6")
+    with pytest.raises(ImportError):
+        viewer._qt()  # asked for by name and not installed: said, not quietly replaced
+
+    monkeypatch.setenv("MESOSPIM_VIEWER_QT", "Qt6")
+    with pytest.raises(ImportError, match="has to be one of"):
+        viewer._qt()
+

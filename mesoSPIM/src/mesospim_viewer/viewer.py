@@ -21,6 +21,8 @@ does from a look at the disk), and the page reads exactly those.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import threading
 import time
 import webbrowser
@@ -856,8 +858,29 @@ class _Qt:
 
 
 def _qt() -> _Qt:
+    """The Qt the viewer's windows are built with.
+
+    Qt comes in several packages for Python (PyQt5, PyQt6 and others), and two of
+    them cannot share one program. So the choice is made in this order:
+
+    1. The one named in the environment variable ``MESOSPIM_VIEWER_QT``, for
+       example ``MESOSPIM_VIEWER_QT=PyQt6``. This is for trying the viewer with
+       a newer Qt on a computer that has the older one installed as well.
+    2. The one the program has already loaded, so the viewer fits into a host
+       that made its choice before the viewer was asked.
+    3. The first one that is installed, in the order of ``_Qt.BINDINGS``.
+    """
+    asked = os.environ.get("MESOSPIM_VIEWER_QT", "").strip()
+    if asked:
+        if asked not in _Qt.BINDINGS:
+            raise ImportError(
+                f"MESOSPIM_VIEWER_QT is {asked!r}, and it has to be one of "
+                + ", ".join(_Qt.BINDINGS)
+            )
+        return _Qt(asked)
+    loaded = [name for name in _Qt.BINDINGS if f"{name}.QtWidgets" in sys.modules]
     errors = []
-    for binding in _Qt.BINDINGS:
+    for binding in loaded + [name for name in _Qt.BINDINGS if name not in loaded]:
         try:
             return _Qt(binding)
         except ImportError as error:  # pragma: no cover - depends on the host

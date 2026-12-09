@@ -403,6 +403,12 @@ Known limits of the trial:
   page for finding out on the microscope PC, and
   `python -m mesoSPIM.test.mesospim_viewer.blocks_rehearsal` does most of it by
   itself.
+  `BLOCKS_CHECK_MAC.md` beside it is for a first try on a Mac with a graphics
+  card, in a Qt6 window and without mesoSPIM itself. For that,
+  `python -m mesoSPIM.src.mesospim_viewer.window --blocks <a dataset>` opens
+  the window on its own with the new drawing offered, and the environment
+  variable `MESOSPIM_VIEWER_QT=PyQt6` makes the viewer use Qt6 on a computer
+  that has Qt5 installed as well.
 - After zooming out, the picture can be blurred for a moment while coarser
   blocks are loaded again.
 - The two drawings do not choose the copy of a part in the same way, so their
