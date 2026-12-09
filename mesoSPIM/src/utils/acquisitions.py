@@ -5,11 +5,48 @@ acquisitions.py
 Helper classes for mesoSPIM acquisitions
 '''
 from pathlib import Path
+import csv
 import indexed
 import os.path
 import logging
 logger = logging.getLogger(__name__)
 from ..plugins.utils import get_image_writer_name_for_file_extension, get_image_writer_from_name
+
+
+def replace_with_underscores(string):
+    '''Replace spaces, slashes and percent signs with underscores or ASCII equivalents.
+
+    Used for sanitising file and folder names produced from user inputs.
+
+    Args:
+        string (str): Raw string, e.g. a filter name like ``"488 nm / 50%"``.
+
+    Returns:
+        str: Sanitised string safe for use in file paths.
+    '''
+    s = string.replace(' ', '_').replace('/', '_').replace('%', 'pct')
+    return s
+
+
+def value_from_state(state, key):
+    ''' The value an acquisition row's `key` takes from the microscope's current state ("mark current"):
+    positions rounded as the table shows them, the focus range at the current focus. '''
+    if key in ('x_pos', 'y_pos', 'z_pos', 'f_pos'):
+        return round(state['position'][key], 2)
+    elif key == 'rot':
+        return round(state['position']['theta_pos'], 1)
+    elif key in ('f_start', 'f_end'):
+        return state['position']['f_pos']
+    return state[key]
+
+
+def focus_at(z_1, z_2, f_1, f_2, z):
+    ''' The focus at z on the line through (z_1, f_1) and (z_2, f_2): focus tracking '''
+    if z_2 == z_1:
+        ''' Avoid division by zero '''
+        return 0
+    else:
+        return (f_2-f_1)/(z_2-z_1)*(z-z_1)+f_1
 
 
 class Acquisition(indexed.IndexedOrderedDict):
@@ -95,7 +132,14 @@ class Acquisition(indexed.IndexedOrderedDict):
         self['processing']=processing
 
 
+    # Rotation angles are rounded to this many decimals on every write, so that
+    # stage readout jitter (e.g. 359.028 vs 359.0) cannot split tiles of the
+    # same view into different angles in BigStitcher XML / file names.
+    ROT_DECIMALS = 1
+
     def __setitem__(self, key, value):
+        if key == 'rot' and isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = round(value, self.ROT_DECIMALS)
         super().__setitem__(key, value)
 
     def __call__(self, index):
@@ -268,6 +312,107 @@ class AcquisitionList(list):
         '''
         return self[0].get_keylist()
 
+    def filenames(self, file_names, extension, description=''):
+        '''
+        The file name of every row, by an image writer's naming rules (`file_names`, its
+        FileNaming: mesoSPIM/src/plugins/ImageWriterApi.py) and its first file extension, with the
+        operator's description first. A single-file writer gives every row the same name.
+        '''
+        row_count = 1 if file_names.SingleFileFormat else len(self)
+        filename_list = []
+        for row in range(0, row_count):
+            filename = ''
+
+            # Add custom description
+            if description:
+                filename += replace_with_underscores(description) + '_'
+
+            # Add Magnification
+            if file_names.IncludeMag:
+                filename += f"Mag{self[row]['zoom']}_"
+
+            # Add Tile
+            if file_names.IncludeTile:
+                filename += f'Tile{self.get_tile_index(self[row])}_'
+
+            # Add Channel(s)
+            if file_names.IncludeChannel:
+                if file_names.SingleFileFormat and file_names.IncludeAllChannelsInSingleFileFormat:
+                    for laser in self.get_unique_attr_list('laser'):
+                        filename += 'Ch' + laser[:-3] + '_'
+                else:
+                    filename += f"Ch{self[row]['laser'][:-3]}_"
+
+            # Add Filter
+            if file_names.IncludeFilter:
+                filename += f"Flt{replace_with_underscores(self[row]['filter'])}_"
+
+            # Add Shutter
+            if file_names.IncludeShutter:
+                if self.get_n_shutter_configs() > 1:
+                    shutter_id = 0 if self[row]['shutterconfig'] == 'Left' else 1
+                else:
+                    shutter_id = 0
+                filename += f'Sh{shutter_id}_'
+
+            # Add Rotation/Angle
+            if file_names.IncludeRotation:
+                if self.get_n_angles() > 1:
+                    angle = int(self[row]['rot'])
+                else:
+                    angle = 0
+                filename += f'Rot{angle}_'
+
+            # Add Suffix
+            if file_names.IncludeSuffix:
+                filename += f'{file_names.IncludeSuffix}'
+
+            # Trim trailing _
+            if filename.endswith('_'):
+                filename = filename[:-1]
+
+            # Add File Extension
+            if extension.startswith('.'):
+                extension = extension[1:]
+            filename += '.' + extension
+
+            filename_list.append(filename)
+
+        if file_names.SingleFileFormat:
+            filename_list *= len(self)
+        return filename_list
+
+    def to_csv(self, filename):
+        ''' Saves the acquisition table as a CSV file '''
+        keys = self.get_keylist()
+        with open(filename, 'w', newline='') as file:
+            writer = csv.DictWriter(file, fieldnames=keys)
+            writer.writeheader()
+            for acq in self:
+                writer.writerow(dict(acq))
+
+    @classmethod
+    def from_csv(cls, filename):
+        ''' Reads an acquisition table from a CSV file, each value as the type of its default '''
+        ref = Acquisition()
+        type_map = {key: type(ref[key]) for key in ref.keys()}
+        new_table = cls([])
+        with open(filename, 'r', newline='') as file:
+            reader = csv.DictReader(file)
+            for row in reader:
+                acq = Acquisition()
+                for key, value in row.items():
+                    expected_type = type_map.get(key, str)
+                    try:
+                        acq[key] = expected_type(value)
+                    except (ValueError, TypeError):
+                        try:
+                            acq[key] = float(value)
+                        except (ValueError, TypeError):
+                            acq[key] = value
+                new_table.append(acq)
+        return new_table
+
     def get_acquisition_time(self, framerate):
         '''
         Returns total time in seconds of a list of acquisitions
@@ -360,6 +505,40 @@ class AcquisitionList(list):
                 nonexisting_folders.append(folder)
         
         return nonexisting_folders
+
+    # Windows MAX_PATH: 260 chars for a whole path, incl. the terminating NUL. Exceeding it makes a
+    # writer fail with a misleading FileNotFoundError mid-acquisition. (The 255-char limit for one
+    # file/folder name can't bind first: such a name already makes the whole path > 259.)
+    MAX_PATH_LEN = 259
+    # Writers without longest_write_paths() put metadata and MAX projection files next to the
+    # data file: '<file>_meta.txt', 'MAX_<file>.tif', '<file>_s123-t0_meta.txt' (H5).
+    GENERIC_WRITER_RESERVE = 20
+
+    def check_for_too_long_paths(self, cfg=None):
+        ''' Returns a description of every acquisition whose files would exceed the Windows path
+        limits (Windows only). Writers that define longest_write_paths() report the real longest
+        path they create, e.g. OME-Zarr adds a tile group, chunk folders, zarr's temporary-file
+        suffix and the optional write_cache location. `cfg` supplies per-writer config values.
+        '''
+        if os.name != 'nt':
+            return []
+        from ..plugins.utils import get_image_writer_class_from_name, resolve_image_writer_name
+        from .utility_functions import replace_with_underscores
+        too_long = []
+        for acq in self:
+            # same uri as mesoSPIM_ImageWriter.prepare_acquisition() builds
+            uri = os.path.realpath(acq['folder'] + '/' + replace_with_underscores(acq['filename']))
+            writer_name = resolve_image_writer_name(acq['image_writer_plugin'])
+            writer = get_image_writer_class_from_name(writer_name)
+            if hasattr(writer, 'longest_write_paths'):
+                writer_config = getattr(cfg, writer_name, None) if cfg is not None else None
+                paths = writer.longest_write_paths(uri, acq, self, writer_config)
+            else:
+                paths = [(uri, len(uri) + self.GENERIC_WRITER_RESERVE)]
+            for path, length in paths:
+                if length > self.MAX_PATH_LEN:
+                    too_long.append(f'{path}\n  -> longest file path {length} chars, limit {self.MAX_PATH_LEN}')
+        return too_long
 
     def get_duplicates_in_list(self, in_list):
         duplicates = []
