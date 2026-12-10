@@ -366,7 +366,9 @@ each side:
 - All blocks live in one **store** of a fixed size on the graphics card, shared
   by every tile and channel. When the store is full, the block that has not
   been looked at for the longest time makes room. The picture can therefore
-  never ask for more memory than it was given.
+  never ask for more memory than it was given. When one view asks for more
+  blocks than the store holds, the parts away from the middle of the picture
+  are drawn from coarser copies, just as much as it takes to fit.
 - Every tile also has one very small copy of itself, which Python makes from
   the coarsest copy on disk. Whatever has not arrived yet is drawn from that,
   so a place can be blurry for a moment but never has a hole.

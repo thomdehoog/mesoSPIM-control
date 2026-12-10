@@ -136,9 +136,9 @@ For each check, note what you saw. A sentence is enough.
     `[` and `]`. The old picture should stay until the new one is there, with
     no dark moment in between.
 11. **A full store.** Zoom in and move around for a minute. If the line under
-    **Drawing** says "drawn coarser: the view asks for more than the store
-    holds", note it, and note how
-    the picture looks. Then try a larger `block_memory_MB` and see whether the
+    **Drawing** says "the store is full: parts away from the middle are drawn
+    coarser", note it, and note how the picture looks: the middle should stay
+    sharp and the edges give way. Then try a larger `block_memory_MB` and see whether the
     message goes away. The Windows Task Manager (Performance, GPU, "Dedicated
     GPU memory") shows how much of the card is in use; it should stay well
     below what the card has.
@@ -170,6 +170,11 @@ new, but do say if one of them bothers you.
   **Detail** setting, so they are not pixel for pixel alike. A few per cent of
   difference in brightness is expected. A part that is missing, shifted or
   much brighter is not.
+- **The two drawings start at a different Detail.** Blocks starts as sharp as
+  the screen can show (a voxel to a pixel), and its slider ends there. Standard
+  starts one step lower, because at the screen's sharpness it often cannot load
+  everything. Once you have moved the slider, both use your setting. To compare
+  the two at the same Detail, also with **Measure**, move the slider first.
 - **The very first picture of a tile is very coarse.** Until its finer blocks
   have arrived, a tile is drawn from one small picture of itself, made from
   the coarsest copy on disk. The microscope's writer makes that copy only

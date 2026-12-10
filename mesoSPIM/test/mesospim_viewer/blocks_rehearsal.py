@@ -131,7 +131,8 @@ def store_said(status: dict) -> str:
     if by_copy:
         parts.append(f"blocks: {by_copy} (copy 0 is the full image)")
     if status.get("coarser"):
-        parts.append(f"drawn {status['coarser']} notch(es) coarser because the view asks for more than the store holds")
+        parts.append("the store is full, so parts away from the middle are drawn coarser "
+                     f"(the middle {status['coarser']} notch(es) coarser than asked at most)")
     return "; ".join(parts)
 
 
@@ -143,6 +144,21 @@ class BlocksRehearsal(Rehearsal):
         super().__init__(folder, tiles, viewer=viewer)
         self.size, self.planes, self.seconds, self.own, self.only_own = size, planes, seconds, data, only_data
         self.measured: list[tuple[str, dict]] = []
+        # The waits for a complete picture that ran out during the step at hand.
+        self.waited: list[str] = []
+
+    def check(self, name: str, work) -> None:
+        """As the rehearsal's own, and says in the step's line how long it took and
+        whether a wait ran out: a step that waited in vain must not pass in silence."""
+
+        def told():
+            self.waited = []
+            began = time.monotonic()
+            ok, detail = work()
+            notes = "".join(f". NOTE: {note}" for note in dict.fromkeys(self.waited))
+            return ok, f"{detail}{notes} [{time.monotonic() - began:.0f} s]"
+
+        super().check(name, told)
 
     # -- looking at the block drawing ----------------------------------------------------
 
@@ -178,7 +194,12 @@ class BlocksRehearsal(Rehearsal):
         # the picture from before it.
         self.until(self.blocks, done, timeout_s)
         self.spin(0.5)
-        return self.until(self.blocks, done, timeout_s)
+        seen = self.until(self.blocks, done, timeout_s)
+        if not done(seen):
+            status = seen.get("status") or {}
+            self.waited.append(f"the picture was still not complete after {timeout_s:.0f} s (the engine says ready: {bool(seen.get('ready'))}; "
+                               f"blocks on the way: {status.get('missing')}; tiles still to come: {(status.get('drawn') or {}).get('waiting')})")
+        return seen
 
     def picture(self) -> np.ndarray:
         """The picture in patches, once it has stopped changing."""

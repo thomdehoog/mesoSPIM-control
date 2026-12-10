@@ -565,6 +565,13 @@ would push each other out for ever. Then everything in view is drawn a notch coa
 fits, with a margin so that it does not flip back and forth, and the 3D card says so.
 BigVolumeViewer does this, and the survey found it to be the usual remedy.
 
+(Changed after the first trial on a real graphics card, December 2026. Whole notches left the
+store between a quarter and a half full, and the margin made the same view come out differently
+depending on what was looked at before. Now the limit is found from the view alone each time it
+changes, as a number and not in notches: the smallest one at which the blocks fit. The parts
+away from the middle of the picture give way first, up to two copies, before the middle does.
+`limitFor` in `blocks.js`, `chooseBlocks` in `blocks_geometry.js`.)
+
 **7. Empty blocks.** While a block is copied, its brightest value is noted. A block whose
 brightest value lies below the start of the contrast range shows nothing in "Max" or "Blend".
 It is marked as empty, takes no room in the store, and is skipped in one stride. The brightest
@@ -802,8 +809,9 @@ random amount for every pixel, so that the line becomes a soft band. Vitessce do
 
 The store gets its fixed size from the graphics card's share. The longest unused block is
 thrown out when it is full, and empty blocks are marked and skipped. When the view needs more
-than the store holds, everything is drawn a notch coarser until it fits, and the 3D card says
-so. The share of the graphics card is divided here between the flat view and the store.
+than the store holds, the parts away from the middle of the picture are drawn coarser, as much
+as it takes to fit, and the 3D card says so. The share of the graphics card is divided here
+between the flat view and the store.
 
 The computer's own memory is settled here as well. A chunk of the full image is 8 MB and
 holds 16 blocks, and the engine keeps the whole chunk even if two of its blocks are wanted.
@@ -891,7 +899,8 @@ acquired would need a pass that works the table out afterwards.
 ### Step 9. The controls and what they say
 
 - **Detail** keeps its meaning: pixels of the screen per voxel. It now holds everywhere in the
-  view, not only at one point.
+  view, not only at one point. Drawn from blocks, the volume starts at a voxel to a pixel (as
+  sharp as the screen can show) and the slider ends there: it only limits the detail.
 - The reading beside it shows the range that is drawn, for example "0.8 µm in front, 13 µm at
   the back", how full the store is, and whether a full store made the picture coarser.
 - The setting that brings back the engine's own drawing.
@@ -1242,7 +1251,7 @@ Step by step, against section 8:
 | 0 | A probe on the microscope computer, and today's numbers | Not done as written. Instead the viewer itself can measure both drawings (the **Measure** button), and a rehearsal runs the whole trial in the real window. The numbers have to come from the microscope computer. |
 | 1 | One tile, one channel, one copy, "Max" | Built. A made-up tile whose every square has a known brightness is drawn as it is known to look. |
 | 2 | Detail by distance, and never a hole | Built. Each part of a tile takes the copy that fits its distance; what has not arrived is drawn from the tile's small copy. |
-| 3 | A store of fixed size | Built. The store is one 3D texture of a fixed size; the block not looked at for the longest time makes room; a full store draws everything a notch coarser and says so. |
+| 3 | A store of fixed size | Built. The store is one 3D texture of a fixed size; the block not looked at for the longest time makes room; a full store draws the parts away from the middle of the picture coarser, as much as it takes to fit, and says so. |
 | 4 | "Blend" | Built. Even across the border between a fine and a coarse part of a tile. |
 | 5 | Several tiles and several channels | Built. All share one store. Tested with 16 tiles in two channels and a store of eight blocks, and tried with 144 tiles in two channels. |
 | 6 | The pointer, the double-click and Auto contrast | Built. Pointing names the same place as in today's drawing, and the contrast panel gets its histogram from the blocks. |

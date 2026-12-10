@@ -18,6 +18,13 @@ import { mat4 } from "neuroglancer/unstable/util/geom.js";
 export const SIDE = 64;
 /** At most this many copies of one tile, the small extra copy included. */
 export const MOST_COPIES = 12;
+/**
+ * When the store cannot hold everything the view asks for, the parts away from
+ * the middle of the picture give way first. At the upper and lower edge of the
+ * picture a voxel may come out this many times larger again than in the middle
+ * (1 + 3 = 4 times: two copies coarser) before the middle gives way too.
+ */
+export const FAR_GIVES_WAY = 3;
 
 const near = (a, b, tolerance = 1e-3) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(a), Math.abs(b));
 
@@ -204,7 +211,15 @@ export function eyeOf(tile, projection, height) {
     const length = Math.hypot(ahead[0] - eye[0], ahead[1] - eye[1], ahead[2] - eye[2]) || 1;
     forward = [0, 1, 2].map((i) => (ahead[i] - eye[i]) / length);
   }
-  return { eye: local(eyeGlobal), flat, forward, pixelsPerLength: flat ? half * zoom : half };
+  // The line through the middle of the picture, and how far the picture reaches
+  // above and below it: at any distance without perspective, and at distance one
+  // from the eye with it. Used only when the store is too small (`limit`).
+  const eye = local(eyeGlobal);
+  const ahead = local([eyeGlobal[0] - invViewMatrix[8], eyeGlobal[1] - invViewMatrix[9], eyeGlobal[2] - invViewMatrix[10]]);
+  const length = Math.hypot(ahead[0] - eye[0], ahead[1] - eye[1], ahead[2] - eye[2]) || 1;
+  const axis = [0, 1, 2].map((i) => (ahead[i] - eye[i]) / length);
+  const pixelsPerLength = flat ? half * zoom : half;
+  return { eye, flat, forward, pixelsPerLength, axis, reach: height / 2 / pixelsPerLength };
 }
 
 /**
@@ -221,9 +236,15 @@ export function eyeOf(tile, projection, height) {
  *
  * `visit(copyNumber, block, distance)` is called for every block chosen. The
  * function stops early, and returns false, once it has chosen more than `most`.
+ *
+ * `limit` is for a store that cannot hold all of that. Above zero, a finer copy
+ * is taken only where its voxels cover at least `limit` pixels in the middle of
+ * the picture, and up to `1 + FAR_GIVES_WAY` times as many towards its edges. So
+ * the larger `limit` is, the fewer blocks are chosen, and the parts away from
+ * the middle give way first. It never makes a part finer than `pixels` asks.
  */
-export function chooseBlocks(tile, view, planes, pixels, most, visible, visit) {
-  const { eye, flat, forward, pixelsPerLength } = view;
+export function chooseBlocks(tile, view, planes, pixels, most, visible, visit, limit = 0) {
+  const { eye, flat, forward, pixelsPerLength, axis, reach } = view;
   const { copies, voxel } = tile;
   const box = new Float64Array(6);
   let chosen = 0;
@@ -247,15 +268,31 @@ export function chooseBlocks(tile, view, planes, pixels, most, visible, visit) {
     if (!visible(box[0], box[1], box[2], box[3], box[4], box[5], planes)) continue;
     // The nearest point of the block to the eye, and the direction it is seen from.
     let squared = 0;
+    let radius = 0;
     const toward = [0, 0, 0];
     for (let i = 0; i < 3; ++i) {
       const low = box[i] * voxel[i];
       const high = box[i + 3] * voxel[i];
       const nearest = Math.min(high, Math.max(low, eye[i]));
       squared += (nearest - eye[i]) ** 2;
+      radius += ((high - low) / 2) ** 2;
       toward[i] = (low + high) / 2 - eye[i];
     }
     const distance = Math.sqrt(squared);
+    // How many pixels a voxel of a finer copy must cover here to be worth taking.
+    let worth = pixels;
+    if (limit > 0) {
+      // How far the block lies from the line through the middle of the picture: 0
+      // when a ball round the block touches that line, 1 from the picture's upper
+      // or lower edge outwards. A block always counts as at least as near the
+      // middle as the finer blocks inside it, so the middle is never cut off.
+      radius = Math.sqrt(radius);
+      const along = toward[0] * axis[0] + toward[1] * axis[1] + toward[2] * axis[2];
+      const fromEye = toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2];
+      const aside = Math.max(0, Math.sqrt(Math.max(0, fromEye - along * along)) - radius);
+      const edge = reach * (flat ? 1 : Math.abs(along) + radius);
+      worth = Math.max(pixels, limit * (1 + FAR_GIVES_WAY * Math.min(1, aside / Math.max(edge, 1e-9))));
+    }
     let sight = forward;
     if (!flat) {
       const length = Math.hypot(toward[0], toward[1], toward[2]) || 1;
@@ -280,7 +317,7 @@ export function chooseBlocks(tile, view, planes, pixels, most, visible, visit) {
       }
       // Never closer than a hair, so that a block the eye sits inside is drawn at its finest.
       const onScreen = flat ? across * pixelsPerLength : (across * pixelsPerLength) / Math.max(distance, 1e-6 * across);
-      finer = across > 0 && onScreen >= pixels;
+      finer = across > 0 && onScreen >= worth;
     }
     if (!finer) {
       visit(number, block, distance);

@@ -12,6 +12,9 @@
  * 2. Do the blocks the rule chooses cover the whole tile, each part once?
  * 3. Does the rule take finer copies near the eye than far from it, and does
  *    it leave alone a side of the voxels that is seen end-on?
+ * 4. When the store is too small (a limit is given): are fewer blocks chosen the
+ *    larger the limit, do they still cover the tile, and is the finest block
+ *    chosen one on the line of sight through the middle of the picture?
  *
  * It prints one line per question and ends with an error when an answer is no.
  */
@@ -145,6 +148,40 @@ for (const [name, sizes] of Object.entries(TILES)) {
   const coarse = choose(view(1.5), 8).length;
   const fine = choose(view(1.5), 1).length;
   check(`${name}: a finer Detail setting chooses more blocks`, fine >= coarse);
+
+  // 4. A store too small for the view: the limit.
+  const limited = (seen, pixels, limit) => {
+    const chosen = [];
+    chooseBlocks(tile, seen, null, pixels, 1e7, everything, (copy, block) => chosen.push({ copy, block: block.slice() }), limit);
+    return chosen;
+  };
+  const near = view(0.6);
+  const asked = limited(near, 1, 0);
+  check(`${name}: without a limit the choice is as before`, asked.length === choose(near, 1).length);
+  check(`${name}: a limit below the Detail asked changes nothing`, limited(near, 1, 1 / 4).length === asked.length);
+  const counts = [0.5, 1, 2, 4, 8, 16, 64, 4096].map((limit) => limited(near, 1, limit).length);
+  check(`${name}: the larger the limit, the fewer blocks`, counts.every((n, i) => n <= (i === 0 ? asked.length : counts[i - 1])) && counts[counts.length - 1] < asked.length, `${asked.length} -> ${counts}`);
+  if (asked.length > 8) {
+    // Halfway: the limit at which about half of the blocks asked for are chosen.
+    const some = limited(near, 1, [0.5, 1, 2, 4, 8, 16, 64][counts.findIndex((n) => n <= asked.length / 2)] ?? 64);
+    let volume = 0;
+    const box = new Float64Array(6);
+    // Points along the line of sight through the middle of the picture, in voxels of the finest copy.
+    const reach = Math.hypot(...tile.upper.map((n, i) => n * tile.voxel[i])) * 2;
+    const line = [];
+    for (let step = 0; step <= 2000; ++step) line.push([0, 1, 2].map((i) => (near.eye[i] + (near.axis[i] * reach * step) / 2000) / tile.voxel[i]));
+    let finestMiddle = tile.copies.length;
+    let finest = tile.copies.length;
+    for (const { copy, block } of some) {
+      boxOfBlock(tile, tile.copies[copy], block, box);
+      volume += (box[3] - box[0]) * (box[4] - box[1]) * (box[5] - box[2]);
+      finest = Math.min(finest, copy);
+      if (line.some((point) => [0, 1, 2].every((i) => box[i] <= point[i] && point[i] <= box[i + 3]))) finestMiddle = Math.min(finestMiddle, copy);
+    }
+    const whole = tile.upper[0] * tile.upper[1] * tile.upper[2];
+    check(`${name}: with a limit the ${some.length} chosen blocks still cover the tile once`, Math.abs(volume / whole - 1) < 0.02, `${volume / whole}`);
+    check(`${name}: with a limit the finest copy chosen is on the line through the middle of the picture`, finestMiddle === finest, `on the line ${finestMiddle}, finest ${finest}`);
+  }
 }
 
 // A side seen end-on is left coarse: looking straight down the depth axis, a

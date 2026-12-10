@@ -86,6 +86,9 @@ function nextPicture(display, limitMs) {
 /** Whether the picture on the screen is complete: nothing is still loading or to be drawn finer. */
 function complete(viewer) {
   if (viewer.display.isContinuousCameraMotionInProgress) return false;
+  // For a moment after a move the page still draws coarsely (panel.js). That
+  // picture is complete at once, and is not the one the operator waits for.
+  if (blocks.moving) return false;
   if (!viewer.isReady()) return false;
   if (!blocks.enabled) return true;
   const status = blocks.status();

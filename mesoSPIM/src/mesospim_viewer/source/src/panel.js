@@ -484,7 +484,20 @@ const LOOK_FROM = [
 // of the image has voxels twice the size of the one before: each step of the
 // slider is one finer copy, and the sharpest is as fine as the screen.
 const DETAIL_PIXELS = [8, 4, 2, 1, 0.5];
-let detail = 2;
+// The step at which a voxel is as large as a pixel: as fine as the screen can show.
+const SCREEN_DETAIL = DETAIL_PIXELS.indexOf(1);
+// The step the operator has chosen with the slider, or null while it was left alone.
+let chosenDetail = null;
+/**
+ * The Detail in force. The drawing from blocks aims at what the screen can show
+ * unless the operator asks for less, and never draws finer than that: its store
+ * decides what fits, and gives way at the edges of the picture first. The
+ * standard drawing starts a step lower, because it loads whole copies of a tile.
+ */
+function detailNow() {
+  if (blocks.enabled) return Math.min(chosenDetail ?? SCREEN_DETAIL, SCREEN_DETAIL);
+  return chosenDetail ?? SCREEN_DETAIL - 1;
+}
 // While the operator turns, zooms or pans the volume: two copies coarser, and
 // never finer than a voxel to 8 pixels, so it keeps up at any detail; at the
 // detail chosen once it has been still this long.
@@ -512,8 +525,8 @@ export function blocksSaid(status) {
   if (status.drawn.waiting > 0) parts.push(`${status.drawn.waiting} ${status.drawn.waiting === 1 ? "tile" : "tiles"} still to come`);
   if (status.missing > 0) parts.push(`${status.missing} ${status.missing === 1 ? "block" : "blocks"} on the way`);
   if (status.coarser > 0) {
-    parts.push("drawn coarser: the view asks for more than the store holds");
-    notes.push("What is in view does not fit the store at the Detail chosen, so everything is drawn from coarser copies. A larger store (block_memory_MB), a lower Detail or zooming in helps.");
+    parts.push("the store is full: parts away from the middle are drawn coarser");
+    notes.push("What is in view does not fit the store at the Detail chosen. The store is filled all the same: the middle of the picture keeps its detail longest, and the parts away from it are drawn from coarser copies. A larger store (block_memory_MB) or zooming in helps.");
   }
   if (status.drawn.engine > 0) {
     parts.push(`${status.drawn.engine} ${status.drawn.engine === 1 ? "tile" : "tiles"} drawn the standard way`);
@@ -555,11 +568,11 @@ function volumeCard(viewer, fit) {
   detailInput.max = String(DETAIL_PIXELS.length - 1);
   detailInput.step = "1";
   detailInput.className = "detail";
-  detailInput.title = "Sharper or faster to draw; zooming in sharpens it too";
+  detailInput.title = "Sharper or faster to draw; zooming in sharpens it too. Drawn from blocks, the volume is as sharp as the screen can show unless this is set lower";
   const detailReading = element("span", "reading", "");
   detailReading.title = "The size of a voxel of the copy of the image drawn now";
   detailInput.addEventListener("input", () => {
-    detail = Number(detailInput.value);
+    chosenDetail = Number(detailInput.value);
     drawFinely(viewer);
   });
   card.appendChild(labelled("Detail", detailInput, detailReading));
@@ -613,6 +626,8 @@ function volumeCard(viewer, fit) {
     button.dataset.drawing = name;
     button.addEventListener("click", () => {
       blocks.setEnabled(name === "blocks");
+      // The two drawings start at different Detail (detailNow).
+      drawFinely(viewer);
       reflect();
     });
     drawingButtons.set(name, button);
@@ -672,7 +687,9 @@ function volumeCard(viewer, fit) {
     const layers = imageLayers(viewer);
     const mode = layoutOf(viewer) === "3d" ? layers[0]?.volumeRenderingMode.toJSON() ?? volumeMode : volumeMode;
     for (const [name, button] of projections) button.classList.toggle("on", mode === name);
-    if (document.activeElement !== detailInput) detailInput.value = String(detail);
+    // For the drawing from blocks the slider ends at what the screen can show.
+    detailInput.max = String(blocks.enabled ? SCREEN_DETAIL : DETAIL_PIXELS.length - 1);
+    if (document.activeElement !== detailInput) detailInput.value = String(detailNow());
     detailReading.textContent = drawnVoxel(viewer);
     const g = layers[0]?.volumeRenderingGain.value ?? 0;
     if (document.activeElement !== gain) gain.value = String(g);
@@ -748,6 +765,7 @@ function noteMoving(viewer) {
   pose = now;
   if (!changed || layoutOf(viewer) !== "3d") return;
   moving = true;
+  blocks.moving = true;
   clearTimeout(still);
   still = setTimeout(() => {
     moving = false;
@@ -760,7 +778,10 @@ function drawFinely(viewer) {
   if (drawing) return;
   drawing = requestAnimationFrame(() => {
     drawing = 0;
+    // Told to the measurement (measure.js): a picture at the moving detail is not the finished one.
+    blocks.moving = moving;
     if (layoutOf(viewer) !== "3d") return;
+    const detail = detailNow();
     const pixels = moving ? Math.max(DETAIL_PIXELS[detail] * WHILE_MOVING, MOVING_PIXELS) : DETAIL_PIXELS[detail];
     // The drawing from blocks takes the same setting, and applies it to each part
     // of the specimen by its own distance from the eye.

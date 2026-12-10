@@ -17,7 +17,9 @@
  * - The *block store* is one large piece of the graphics card's memory, of a
  *   fixed size, cut into slots of one block each. Every tile and channel shares
  *   it. When it is full, the block that has not been needed for the longest
- *   time makes room.
+ *   time makes room. When one view asks for more blocks than it has slots, the
+ *   parts away from the middle of the picture are drawn from coarser copies,
+ *   just as much coarser as it takes to fit (`limitFor`).
  * - Each tile has a small *lookup table* that says, for every part of the tile,
  *   which slot of the store to draw it from at the moment.
  * - The *walk*: for every pixel of the picture the graphics card walks along the
@@ -47,7 +49,7 @@ import { ShaderBuilder } from "neuroglancer/unstable/webgl/shader.js";
 import { dataTypeShaderDefinition, getShaderType, glsl_simpleFloatHash } from "neuroglancer/unstable/webgl/shader_lib.js";
 import { addControlsToBuilder, setControlsInShader } from "neuroglancer/unstable/webgl/shader_ui_controls.js";
 import { defineVertexId } from "neuroglancer/unstable/webgl/vertex_id.js";
-import { MOST_COPIES, SIDE, blockAround, cellsOfBlock, chooseBlocks, describeTile, eyeOf, withSmallCopy } from "./blocks_geometry.js";
+import { FAR_GIVES_WAY, MOST_COPIES, SIDE, blockAround, cellsOfBlock, chooseBlocks, describeTile, eyeOf, withSmallCopy } from "./blocks_geometry.js";
 
 // The same names as in worker_blocks.js.
 const WANT_RPC_ID = "mesospim.blocks.want";
@@ -674,6 +676,9 @@ class Blocks {
     this.offered = false;
     this.megabytes = 1024;
     this.pixels = 2;
+    // Set by the panel while the operator moves the view and for a moment after,
+    // when the Detail is the coarse one for moving. Both drawings.
+    this.moving = false;
     // How long a step along the line of sight is for a picture at rest, in voxels
     // of the copy being walked through. Half a voxel misses very little of the
     // brightest spots on slanted lines of sight; a whole voxel is twice as quick.
@@ -688,9 +693,14 @@ class Blocks {
     this.histogramPrograms = new Map();
     this.store = null;
     this.tiles = new Set();
-    // How many notches coarser than asked everything is drawn, because the view asks
-    // for more blocks than the store holds.
-    this.coarser = 0;
+    // Above zero when the view asks for more blocks than the store holds: how many
+    // pixels a voxel must cover in the middle of the picture before a finer copy is
+    // taken (chooseBlocks). Found afresh from the view each time it changes, so the
+    // same view always ends up drawn the same way.
+    this.limit = 0;
+    this.limitKey = "";
+    // Counts the changes of the view, over all tiles.
+    this.views = 0;
     this.claimed = 0;
     // The number of the picture being drawn, and of the one before it.
     this.frame = -1;
@@ -746,7 +756,8 @@ class Blocks {
       this.store.gl.deleteTexture(this.store.texture);
       this.store = null;
     }
-    this.coarser = 0;
+    this.limit = 0;
+    this.limitKey = "";
     this.sendWanted([]);
   }
 
@@ -801,6 +812,9 @@ class Blocks {
   isReady(layer) {
     const tile = layer.mesospimBlockTile;
     if (!this.enabled || tile === undefined || tile === null || !layer.mesospimTaken) return undefined;
+    // A tile that was not part of the last picture has nothing to wait for. It may
+    // even have lost its small copy to make room, and gets it back when it is next in view.
+    if (tile.wanted !== this.frame) return true;
     return tile.content !== null && tile.content.missing.length === 0 && tile.next === null;
   }
 
@@ -869,7 +883,7 @@ class Blocks {
       content: null,
       next: null,
       frame: -1,
-      seen: new Float32Array(19),
+      seen: new Float32Array(20),
       table: { scale: [1, 1, 1], shift: [0, 0, 0], grid: [1, 1, 1] },
     };
     layer.mesospimBlockTile = tile;
@@ -1143,16 +1157,21 @@ class Blocks {
     tile.frame = frame;
     this.store.hold(content.small);
     // The blocks are chosen again only when the view, or what is in the store, has changed.
-    const pixels = this.pixels * 2 ** this.coarser;
+    const { pixels, limit } = this;
     const { seen } = tile;
-    let same = !content.stale && seen[16] === pixels && seen[17] === projectionParameters.width && seen[18] === projectionParameters.height;
+    let same = seen[16] === pixels && seen[17] === projectionParameters.width && seen[18] === projectionParameters.height;
     for (let i = 0; same && i < 16; ++i) same = seen[i] === modelViewProjection[i];
     if (!same) {
       seen.set(modelViewProjection);
       seen[16] = pixels;
       seen[17] = projectionParameters.width;
       seen[18] = projectionParameters.height;
-      this.choose(tile, content, projectionParameters, planes, pixels);
+      // A new view: what fits the store is worked out again after this picture (pump).
+      this.views += 1;
+    }
+    if (!same || content.stale || seen[19] !== limit) {
+      seen[19] = limit;
+      this.choose(tile, content, projectionParameters, planes, pixels, limit);
     }
     if (content.texture === null) return;
 
@@ -1350,19 +1369,22 @@ class Blocks {
   }
 
   /** Choose the tile's blocks for this view, and bring its table into line. */
-  choose(tile, content, projectionParameters, planes, pixels) {
+  choose(tile, content, projectionParameters, planes, pixels, limit) {
     const { store } = this;
     const { geometry } = tile;
     const { copies } = geometry;
     const view = eyeOf(geometry, projectionParameters, projectionParameters.height);
+    // Kept for limitFor(), which tries the same choice with other limits.
+    tile.view = view;
+    tile.planes = planes;
     const leaves = [];
     // Never fewer than one: a tile drawn from its small copy alone always fits.
     const complete = chooseBlocks(geometry, view, planes, pixels, Math.max(1, store.room), isAABBVisible, (copy, block, distance) => {
       leaves.push(copy, block[0], block[1], block[2], distance);
-    });
+    }, limit);
     if (!complete) {
-      // More blocks than the whole store holds: the picture stays as it is, and
-      // everything is chosen a notch coarser for the next one.
+      // More blocks than the whole store holds: the picture stays as it is until
+      // the limit for this view has been found, which is right after this picture.
       content.claim = store.room + 1;
       content.stale = true;
       return;
@@ -1481,6 +1503,7 @@ class Blocks {
     let claim = 0;
     let active = false;
     const waiting = [];
+    const drawn = [];
     for (const tile of this.tiles) {
       if (tile.layer.wasDisposed) {
         // The acquisition was taken off the view: its blocks and its small copy
@@ -1497,6 +1520,7 @@ class Blocks {
       }
       active = true;
       claim += content.claim ?? 0;
+      if (tile.view !== undefined) drawn.push(tile);
       for (const block of content.missing) waiting.push({ tile, content, block });
     }
     this.claimed = claim;
@@ -1504,19 +1528,23 @@ class Blocks {
     // drawn: that is how a switch to the 2D view is noticed.
     clearTimeout(this.beat);
     if (active) this.beat = setTimeout(() => this.pumpSoon(), 500);
-    // When the view asks for more than the store holds, everything is chosen a
-    // notch coarser; when it asks for much less again, a notch finer.
-    // Coarser than every copy a tile has changes nothing any more, so the count
-    // stops there; it then also takes only moments to come back.
-    if (claim > store.room && this.coarser < MOST_COPIES) {
-      this.coarser += 1;
-      this.redraw();
-      return;
-    }
-    if (this.coarser > 0 && claim * 8 < store.room * 0.9) {
-      this.coarser -= 1;
-      this.redraw();
-      return;
+    // When the view asks for more than the store holds, the parts away from the
+    // middle of the picture are chosen coarser, as much as it takes to fit. That
+    // is worked out from the view alone, and only when the view, the room in the
+    // store or the Detail has changed.
+    const key = `${this.views},${store.room},${this.pixels},${drawn.length}`;
+    if (key !== this.limitKey) {
+      this.limitKey = key;
+      const limit = this.limitFor(drawn);
+      if (limit !== this.limit) {
+        // A small change (the view is turning) is taken along, and blocks go on
+        // arriving. After a large one the blocks waited for are no longer the
+        // ones wanted: they are chosen again first.
+        const large = limit === 0 || this.limit === 0 || Math.abs(Math.log2(limit / this.limit)) > 0.3;
+        this.limit = limit;
+        this.redraw();
+        if (large) return;
+      }
     }
     // Coarse blocks first, because one of them sharpens a large part of the
     // picture; among equals the nearest first.
@@ -1571,6 +1599,44 @@ class Blocks {
     this.sendWanted(Array.from(wanted.values()).map(({ source, rank, positions, priorities }) => ({ source, rank, positions, priorities })));
     if (changed) this.redraw();
     if (left) setTimeout(() => this.pumpSoon(), 0);
+  }
+
+  /**
+   * The limit (see chooseBlocks) at which the blocks of the tiles in the picture
+   * fit the store: 0 when they fit as the Detail asks, and otherwise the smallest
+   * limit that fits, so that the store is as full as it can be.
+   *
+   * A few slots are kept free. A block that is still on its way is drawn from a
+   * coarser one, which holds a slot of its own until then; with every slot held
+   * nothing new could arrive.
+   */
+  limitFor(tiles) {
+    const { store, pixels } = this;
+    const budget = store.room - Math.max(1, Math.min(MOST_UPLOADS, store.room >> 3));
+    const fits = (limit) => {
+      let blocks = 0;
+      for (const tile of tiles) {
+        const small = tile.geometry.copies.length - 1;
+        const whole = chooseBlocks(tile.geometry, tile.view, tile.planes, pixels, budget - blocks + 1, isAABBVisible, (copy) => {
+          if (copy !== small) blocks += 1;
+        }, limit);
+        if (!whole || blocks > budget) return false;
+      }
+      return true;
+    };
+    if (fits(0)) return 0;
+    // Below `low` the limit changes nothing; at `high` every part is drawn from
+    // its coarsest copy. Halving the stretch between them twelve times finds the
+    // limit to a quarter of a per cent.
+    let low = pixels / (1 + FAR_GIVES_WAY);
+    let high = pixels * 2 ** MOST_COPIES;
+    for (let i = 0; i < 12; ++i) {
+      const middle = Math.sqrt(low * high);
+      if (fits(middle)) high = middle;
+      else low = middle;
+    }
+    // (As a number of single precision, which is how a tile remembers it.)
+    return Math.fround(high);
   }
 
   sendWanted(sources) {
@@ -1655,7 +1721,11 @@ class Blocks {
       uploads: store ? store.uploads : 0,
       evictions: store ? store.evictions : 0,
       claimed: this.claimed,
-      coarser: this.coarser,
+      // Whether the store limits the detail, as a count: how many copies coarser
+      // than the Detail asks the middle of the picture is drawn, and 1 when only
+      // the parts away from the middle have given way.
+      coarser: this.limit > 0 ? Math.max(1, Math.round(Math.log2(Math.max(2, this.limit / this.pixels)))) : 0,
+      limit: this.limit,
       pixels: this.pixels,
       tiles,
       missing,

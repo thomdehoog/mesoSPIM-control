@@ -321,11 +321,21 @@ def test_a_store_too_small_for_the_view_draws_coarser_and_still_right(pages, vie
     assert held["room"] <= 16 and held["coarser"] >= 1, held
     assert held["claimed"] <= held["room"]
     _matches(page, pattern, least=200)
-    # Zooming in asks for other blocks than the store holds: old ones make room.
-    page.evaluate("() => { const z = window.viewer.perspectiveNavigationState.zoomFactor; z.value = z.value / 3; }")
+    zoom = "(by) => { const z = window.viewer.perspectiveNavigationState.zoomFactor; z.value = z.value / by; }"
+    page.evaluate(zoom, 3)
     later = _settled(page)
-    assert later["evictions"] > 0 and later["claimed"] <= later["room"], later
+    assert later["claimed"] <= later["room"], later
     _matches(page, pattern, least=10)
+    # Zooming in further asks for other blocks than the store holds: old ones make room.
+    page.evaluate(zoom, 9)
+    close = _settled(page)
+    assert close["evictions"] > 0 and close["claimed"] <= close["room"], close
+    # Back at the first view the picture is the first one again: what is drawn
+    # depends on the view alone, not on what was looked at before.
+    page.evaluate(zoom, 1 / 27)
+    back = _settled(page)
+    assert back["byCopy"] == held["byCopy"] and back["coarser"] == held["coarser"], (held, back)
+    _matches(page, pattern, least=200)
     assert not errors, errors
 
 
