@@ -309,6 +309,35 @@ def test_there_is_never_a_hole_while_blocks_are_on_their_way(pages, viewers, she
 
 
 @slow_without_a_graphics_card
+def test_zooming_out_does_not_blur_what_was_sharp(pages, viewers, sheet):
+    path, pattern = sheet
+    # A store small enough to be full when zoomed in, so that the coarser blocks
+    # the wider view asks for have made room and must be loaded again.
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=24)
+    view.add(path, layer="sheet")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    _set_detail(page, 3)
+    _settled(page)
+    zoom = "(by) => { const z = window.viewer.perspectiveNavigationState.zoomFactor; z.value = z.value / by; }"
+    page.evaluate(zoom, 6)
+    _settled(page)
+    # Zoomed out again with nothing new let in: the picture a moment after the zoom.
+    page.evaluate("() => { window.mesospim.blocks.loading = false; }")
+    page.evaluate(zoom, 1 / 6)
+    seen = until(lambda: page.evaluate(STATUS), lambda seen: seen["missing"] > 0 and seen["finer"] > 0)
+    assert seen["missing"] > 0 and seen["finer"] > 0, seen
+    # The blocks waited for are drawn from the finer ones the store still holds,
+    # not from the tile's small copy: every square at its full brightness.
+    _matches(page, pattern, least=200)
+    page.evaluate("() => { window.mesospim.blocks.loading = true; window.mesospim.blocks.pumpSoon(); }")
+    done = _settled(page)
+    assert done["finer"] == 0, done
+    _matches(page, pattern, least=200)
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
 def test_a_store_too_small_for_the_view_draws_coarser_and_still_right(pages, viewers, sheet):
     path, pattern = sheet
     # Room for eight blocks besides the tile's small copy; the view asks for eighty.
@@ -335,6 +364,28 @@ def test_a_store_too_small_for_the_view_draws_coarser_and_still_right(pages, vie
     page.evaluate(zoom, 1 / 27)
     back = _settled(page)
     assert back["byCopy"] == held["byCopy"] and back["coarser"] == held["coarser"], (held, back)
+    _matches(page, pattern, least=200)
+    assert not errors, errors
+
+
+@slow_without_a_graphics_card
+def test_a_store_of_a_few_slots_never_gets_stuck(pages, viewers, sheet):
+    path, pattern = sheet
+    # Seven slots to choose blocks for, at the finest Detail, with the eye close to
+    # the corner where four blocks meet. Those four are wanted at their finest
+    # whatever the store holds; they must not take every slot, or the block still
+    # missing could never arrive and the picture would never be complete.
+    view = viewers(ui="simple", block_drawing=True, block_memory_mb=8)
+    view.add(path, layer="sheet")
+    page, errors = _open(pages, view)
+    _in_3d(page)
+    _set_detail(page, 3)
+    _settled(page)
+    zoom = "(by) => { const z = window.viewer.perspectiveNavigationState.zoomFactor; z.value = z.value / by; }"
+    for by in (6, 1 / 6, 3, 2, 1 / 6):
+        page.evaluate(zoom, by)
+        held = _settled(page, timeout_s=20)
+        assert held["missing"] == 0 and held["claimed"] < held["room"], held
     _matches(page, pattern, least=200)
     assert not errors, errors
 

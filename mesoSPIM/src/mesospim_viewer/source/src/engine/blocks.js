@@ -219,6 +219,9 @@ class BlockStore {
     block.slot = -1;
     block.held = false;
     if (block.of?.blocks.get(block.key) === block) block.of.blocks.delete(block.key);
+    // A tile may be drawing from a block that is not held (a finer one standing in
+    // for a coarser one on its way, see choose): its table is made afresh.
+    if (block.of) block.of.stale = true;
   }
 }
 
@@ -565,6 +568,7 @@ function makeContent(key) {
     held: [],
     missing: [],
     leaves: 0,
+    finer: 0,
     table: null,
     tableCopy: -1,
     texture: null,
@@ -1400,7 +1404,7 @@ class Blocks {
     const held = [];
     const mark = (this.mark = (this.mark ?? 0) + 1);
     const around = [0, 0, 0];
-    let signature = `${finest}`;
+    let signature = "";
     let claim = 0;
     for (let n = 0; n < leaves.length; n += 5) {
       const number = leaves[n];
@@ -1423,6 +1427,28 @@ class Blocks {
       shown.push(from);
       signature += `,${number}.${at}:${from.copy}@${from.slot}`;
     }
+    // After zooming out, the blocks wanted are coarser than the ones the store
+    // holds of the same place. Until a wanted block has arrived, the finer blocks
+    // that lie in it go on being drawn, so what was sharp does not turn blurry
+    // and sharp again. They are not held: they make room like any block that is
+    // no longer asked for, and the table is then made afresh (BlockStore.drop).
+    const finer = [];
+    if (missing.length > 0) {
+      const waited = new Set();
+      for (const block of missing) waited.add(keyOf(block.copy, block.at[0], block.at[1], block.at[2]));
+      for (const block of content.blocks.values()) {
+        if (block.mark === mark) continue;
+        for (let coarser = block.copy + 1; coarser < small; ++coarser) {
+          blockAround(geometry, copies[block.copy], block.at, copies[coarser], around);
+          if (!waited.has(keyOf(coarser, around[0], around[1], around[2]))) continue;
+          finer.push(block);
+          finest = Math.min(finest, block.copy);
+          signature += `,f${block.copy}.${block.at}@${block.slot}`;
+          break;
+        }
+      }
+    }
+    content.finer = finer.length;
     for (const block of held) store.hold(block);
     for (const block of content.held) if (block.mark !== mark) store.release(block);
     content.held = held;
@@ -1433,6 +1459,7 @@ class Blocks {
     const progress = tile.layer.layerChunkProgressInfo;
     progress.numVisibleChunksNeeded = Math.max(1, content.leaves);
     progress.numVisibleChunksAvailable = Math.max(1, content.leaves) - missing.length;
+    signature = `${finest}${signature}`;
     if (signature === content.shown && content.texture !== null) return;
     content.shown = signature;
 
@@ -1458,6 +1485,18 @@ class Blocks {
       const [x0, x1] = cellsOfBlock(tile.table, copy, 0, leaves[n + 1]);
       const [y0, y1] = cellsOfBlock(tile.table, copy, 1, leaves[n + 2]);
       const [z0, z1] = cellsOfBlock(tile.table, copy, 2, leaves[n + 3]);
+      for (let z = z0; z <= z1; ++z) {
+        for (let y = y0; y <= y1; ++y) {
+          for (let x = x0; x <= x1; ++x) write(4 * (x + cx * (y + cy * z)), block);
+        }
+      }
+    }
+    for (const block of finer) {
+      finestShown = Math.min(finestShown, block.copy);
+      const copy = copies[block.copy];
+      const [x0, x1] = cellsOfBlock(tile.table, copy, 0, block.at[0]);
+      const [y0, y1] = cellsOfBlock(tile.table, copy, 1, block.at[1]);
+      const [z0, z1] = cellsOfBlock(tile.table, copy, 2, block.at[2]);
       for (let z = z0; z <= z1; ++z) {
         for (let y = y0; y <= y1; ++y) {
           for (let x = x0; x <= x1; ++x) write(4 * (x + cx * (y + cy * z)), block);
@@ -1630,6 +1669,15 @@ class Blocks {
     // limit to a quarter of a per cent.
     let low = pixels / (1 + FAR_GIVES_WAY);
     let high = pixels * 2 ** MOST_COPIES;
+    // A block the eye sits in, or on the corner of, looks as large as can be, and
+    // is taken at its finest until the limit is larger still. In a store of a few
+    // slots those blocks alone can be too many. The limit must always end up at
+    // one that fits: with more blocks chosen than the budget every slot can be
+    // held at once, and then the block still missing can never arrive.
+    while (!fits(high) && high < 1e30) {
+      low = high;
+      high *= 2 ** MOST_COPIES;
+    }
     for (let i = 0; i < 12; ++i) {
       const middle = Math.sqrt(low * high);
       if (fits(middle)) high = middle;
@@ -1676,6 +1724,7 @@ class Blocks {
     const { store } = this;
     let tiles = 0;
     let missing = 0;
+    let finer = 0;
     let blocks = 0;
     let tableBytes = 0;
     // Of the tiles in the picture (counted once for each channel): how many are
@@ -1704,6 +1753,8 @@ class Blocks {
       if (tile.content === null) continue;
       tiles += 1;
       missing += tile.content.missing.length;
+      // Counted only for tiles in the picture: elsewhere the count is from when they last were.
+      if (tile.wanted === this.frame) finer += tile.content.finer;
       blocks += tile.content.blocks.size;
       for (const block of tile.content.held) byCopy[block.copy] = (byCopy[block.copy] ?? 0) + 1;
       tableBytes += tile.table.grid[0] * tile.table.grid[1] * tile.table.grid[2] * 8;
@@ -1724,11 +1775,13 @@ class Blocks {
       // Whether the store limits the detail, as a count: how many copies coarser
       // than the Detail asks the middle of the picture is drawn, and 1 when only
       // the parts away from the middle have given way.
-      coarser: this.limit > 0 ? Math.max(1, Math.round(Math.log2(Math.max(2, this.limit / this.pixels)))) : 0,
+      coarser: this.limit > 0 ? Math.min(MOST_COPIES, Math.max(1, Math.round(Math.log2(Math.max(2, this.limit / this.pixels))))) : 0,
       limit: this.limit,
       pixels: this.pixels,
       tiles,
       missing,
+      // How many finer blocks stand in for coarser ones that are on their way.
+      finer,
       tableBytes,
       byCopy,
       problem: this.problem ?? null,

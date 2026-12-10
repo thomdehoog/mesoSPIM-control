@@ -156,8 +156,10 @@ For each check, note what you saw. A sentence is enough.
 These are limits of the trial as it stands. You do not need to report them as
 new, but do say if one of them bothers you.
 
-- **Zooming out can blur for a moment**, because the coarser blocks have to be
-  loaded again.
+- **Zooming out can blur the newly seen parts for a moment**, because their
+  blocks have to be loaded. The part you were looking at should stay sharp:
+  it is drawn from the finer blocks already there until the coarser ones have
+  arrived. If it turns blurry and sharp again, note it.
 - **Min is always the standard drawing**, and so is the tile of a run while it
   is still being acquired.
 - **Very many tiles at once.** Every tile in view needs at least one slot in
